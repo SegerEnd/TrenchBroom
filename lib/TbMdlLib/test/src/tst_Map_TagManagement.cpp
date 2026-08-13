@@ -388,6 +388,38 @@ TEST_CASE("Map_TagManagement")
     }
   }
 
+  SECTION("Matching a material or a classname without anything to tag")
+  {
+    // the lighting preview shows the faces of a compiled map, which carry no tags of
+    // their own, so it asks the tags about a material or a classname directly
+    const auto& materialTag = map.smartTag("material");
+    const auto& patternTag = map.smartTag("materialPattern");
+    const auto& entityTag = map.smartTag("entity");
+
+    SECTION("matchesMaterial")
+    {
+      CHECK(materialTag.matchesMaterial(materialA));
+      CHECK(!materialTag.matchesMaterial(materialB));
+      CHECK(!materialTag.matchesMaterial(nullptr));
+
+      CHECK(!patternTag.matchesMaterial(materialA));
+      CHECK(patternTag.matchesMaterial(materialB));
+      CHECK(patternTag.matchesMaterial(materialC));
+
+      // a tag which matches the entity of a brush matches no material
+      CHECK(!entityTag.matchesMaterial(materialA));
+    }
+
+    SECTION("matchesClassname")
+    {
+      CHECK(entityTag.matchesClassname("brush_entity"));
+      CHECK(!entityTag.matchesClassname("some_other_entity"));
+
+      // a tag which matches the material of a face matches no classname
+      CHECK(!materialTag.matchesClassname("brush_entity"));
+    }
+  }
+
   SECTION("Surface parameter tag")
   {
     SECTION("matches")

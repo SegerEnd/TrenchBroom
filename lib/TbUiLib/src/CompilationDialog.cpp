@@ -278,6 +278,12 @@ void CompilationDialog::compilationEnded()
 {
   m_currentRunLabel->setText("");
 
+  // show the lighting that the compiler just baked
+  if (m_document.canReloadLightingPreview())
+  {
+    m_document.reloadLightingPreview();
+  }
+
   updateCompileButtons();
 }
 

@@ -707,6 +707,11 @@ const gl::MaterialManager& Map::materialManager() const
   return *m_materialManager;
 }
 
+const GameFileSystem& Map::fileSystem() const
+{
+  return *m_gameFileSystem;
+}
+
 TagManager& Map::tagManager()
 {
   return *m_tagManager;

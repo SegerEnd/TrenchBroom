@@ -80,6 +80,9 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/LinkTargetValidator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/LoadAseModel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/LoadAssimpModel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/LightSources.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/LightmapPreview.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/LuxelGrid.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/LoadBspModel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/LoadDdsTexture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/LoadDkmModel.cpp
@@ -159,6 +162,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PointTrace.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Polyhedron_Instantiation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PortalFile.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/SkyBox.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PropertyDefinition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PropertyKeyWithDoubleQuotationMarksValidator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PropertyValueWithDoubleQuotationMarksValidator.cpp

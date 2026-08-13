@@ -67,6 +67,9 @@ private:
   Color m_tintColor;
   bool m_overrideBoundsColor = false;
   Color m_boundsColor;
+  // holds the color of the light box which boundsColor() last returned, so that it can
+  // return a reference to it like the other colors it returns
+  mutable Color m_lightBoundsColor;
   bool m_showOccludedBounds = false;
   Color m_occludedBoundsColor;
   bool m_showAngles = false;

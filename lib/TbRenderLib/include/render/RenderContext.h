@@ -21,15 +21,19 @@
 
 #include "base/Macros.h"
 #include "gl/GlUtils.h"
+#include "mdl/LuxelGrid.h"
 #include "render/Transformation.h"
 
 #include "vm/bbox.h"
+
+#include <optional>
 
 namespace tb
 {
 namespace gl
 {
 class Camera;
+class CubeTexture;
 class FontManager;
 class Gl;
 class ShaderManager;
@@ -37,6 +41,7 @@ class ShaderManager;
 
 namespace render
 {
+struct DynamicLighting;
 
 enum class RenderMode
 {
@@ -82,6 +87,18 @@ private:
 
   bool m_showFog = false;
 
+  /** The lights to shade the faces with, or null to render them unlit. */
+  const DynamicLighting* m_dynamicLighting = nullptr;
+
+  /** The sky to show on sky faces, or null to show their material instead. */
+  const gl::CubeTexture* m_skyTexture = nullptr;
+
+  /** Whether the lit faces of a compiled map are drawn over the editor geometry. */
+  bool m_showLightingPreview = false;
+
+  /** The grid the light compiler will sample the faces on, or nullopt to not show it. */
+  std::optional<mdl::LuxelGrid> m_luxelGrid;
+
   bool m_showGrid = true;
   double m_gridSize = 4;
   float m_dpiScale = 1.0;
@@ -122,6 +139,19 @@ public:
   bool showFaces() const;
   void setShowFaces(bool showFaces);
 
+  /**
+   * Whether the opaque faces of the editor geometry are drawn. The lighting preview draws
+   * the faces of the compiled map in their place.
+   */
+  bool showOpaqueFaces() const;
+
+  /**
+   * Whether the see-through faces of the editor geometry are drawn. The compilers throw
+   * away the brushes behind some of them, such as clip and skip brushes, so the compiled
+   * map holds no faces which could stand in for these.
+   */
+  bool showTransparentFaces() const;
+
   bool showEdges() const;
   void setShowEdges(bool showEdges);
 
@@ -148,6 +178,18 @@ public:
 
   bool showFog() const;
   void setShowFog(bool showFog);
+
+  const DynamicLighting* dynamicLighting() const;
+  void setDynamicLighting(const DynamicLighting* dynamicLighting);
+
+  const gl::CubeTexture* skyTexture() const;
+  void setSkyTexture(const gl::CubeTexture* skyTexture);
+
+  bool showLightingPreview() const;
+  void setShowLightingPreview(bool showLightingPreview);
+
+  const std::optional<mdl::LuxelGrid>& luxelGrid() const;
+  void setLuxelGrid(const std::optional<mdl::LuxelGrid>& luxelGrid);
 
   bool showGrid() const;
   void setShowGrid(bool showGrid);

@@ -281,6 +281,9 @@ using GLsizeiptr = std::intptr_t;
 #ifndef GL_TEXTURE0
 #define GL_TEXTURE0 0x84C0
 #endif
+#ifndef GL_TEXTURE1
+#define GL_TEXTURE1 0x84C1
+#endif
 #ifndef GL_TEXTURE_2D
 #define GL_TEXTURE_2D 0x0DE1
 #endif
@@ -298,6 +301,15 @@ using GLsizeiptr = std::intptr_t;
 #endif
 #ifndef GL_TEXTURE_WRAP_S
 #define GL_TEXTURE_WRAP_S 0x2802
+#endif
+#ifndef GL_TEXTURE_CUBE_MAP
+#define GL_TEXTURE_CUBE_MAP 0x8513
+#endif
+#ifndef GL_TEXTURE_CUBE_MAP_POSITIVE_X
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_X 0x8515
+#endif
+#ifndef GL_TEXTURE_WRAP_R
+#define GL_TEXTURE_WRAP_R 0x8072
 #endif
 #ifndef GL_TEXTURE_WRAP_T
 #define GL_TEXTURE_WRAP_T 0x2803

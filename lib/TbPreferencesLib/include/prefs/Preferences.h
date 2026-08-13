@@ -194,6 +194,23 @@ inline auto TextureSeamColor =
   Preference<Color>{"render/Colors/Texture seam", RgbF{1.0f, 1.0f, 0.0f}};
 
 inline auto Brightness = Preference<float>{"render/Brightness", 1.4f};
+/** Scales the baked lighting shown by the lighting preview. */
+inline auto LightmapPreviewExposure =
+  Preference<float>{"render/Lightmap preview exposure", 2.0f};
+/** How long the map must be unchanged before the lighting preview bakes it, in ms. */
+inline auto LightingPreviewDelay = Preference<int>{"render/Lighting preview delay", 300};
+/** Shades the faces in the 3D view with the light entities of the map. */
+inline auto LiveLighting = Preference<bool>{"render/Live lighting", false};
+/** Runs the light compiler in the background while the map is edited. */
+inline auto AutoBakeLighting = Preference<bool>{"render/Auto bake lighting", false};
+/** Shows the sky of the map on its sky faces. */
+inline auto ShowSky = Preference<bool>{"render/Show sky", true};
+/** Shows the lighting of the preview on its own, with the materials turned off. */
+inline auto LightmapOnly = Preference<bool>{"render/Lightmap only", false};
+/** Shows the grid the light compiler will sample the faces of the map on. */
+inline auto ShowLuxelGrid = Preference<bool>{"render/Show luxel grid", false};
+inline auto LuxelGridColor =
+  Preference<Color>{"render/Luxel grid color", RgbF{1.0f, 0.65f, 0.1f}};
 inline auto GridAlpha = Preference<float>{"render/Grid/Alpha", 0.5f};
 inline auto GridColor2D =
   Preference<Color>{"render/Grid/Color2D", RgbaF{0.8f, 0.8f, 0.8f, 0.8f}};

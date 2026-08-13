@@ -1,0 +1,126 @@
+#version 120
+
+/*
+ Copyright (C) 2026 Kristian Duske
+
+ This file is part of TrenchBroom.
+
+ TrenchBroom is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ TrenchBroom is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+uniform sampler2D Material;
+uniform sampler2D Lightmap;
+
+uniform bool ApplyMaterial;
+uniform bool EnableMasked;
+uniform bool ApplySky;
+uniform vec4 Color;
+uniform bool RenderGrid;
+uniform float GridSize;
+uniform float GridAlpha;
+uniform bool ShowLuxelGrid;
+uniform vec3 LuxelGridColor;
+uniform vec2 LightmapSize;
+
+varying vec3 modelCoordinates;
+varying vec3 modelNormal;
+varying vec3 viewVector;
+
+vec3 skyColor(vec3 viewVector);
+vec3 shadeWithLight(vec3 materialColor, vec3 light);
+float grid(
+  vec3 coords, vec3 normal, float gridSize, float minGridSize, float lineWidthFactor);
+float gridAtCoords(
+  vec2 baseCoords, float gridSize, float minGridSize, float lineWidthFactor);
+vec3 adaptiveGridColor(vec3 background);
+float texturedGridAlpha(float alpha);
+
+void main()
+{
+  // the compiler doesn't light sky faces, it lets the engine show the sky through them
+  if (ApplySky)
+  {
+    gl_FragColor = vec4(skyColor(viewVector), 1.0);
+    return;
+  }
+
+  vec4 materialColor = ApplyMaterial ? texture2D(Material, gl_TexCoord[0].st) : Color;
+
+  if (EnableMasked && materialColor.a < 0.5)
+  {
+    discard;
+  }
+
+  vec3 light = texture2D(Lightmap, gl_TexCoord[1].st).rgb;
+
+  gl_FragColor = vec4(shadeWithLight(materialColor.rgb, light), 1.0);
+
+  // these faces replace the faces of the editor, so they carry its grid too, drawn as
+  // Face.fragsh draws it. The sky returned above and takes no grid.
+  if (RenderGrid && GridAlpha > 0.0)
+  {
+    vec3 coords = modelCoordinates;
+
+    float maxWorldSpaceChange = max(length(dFdx(coords)), length(dFdy(coords)));
+    float minGridSize = 2.0 * maxWorldSpaceChange;
+    float lineWidthFactor = min(4.0 * maxWorldSpaceChange, 1.0);
+
+    float gridValue = grid(coords, modelNormal, GridSize, minGridSize, lineWidthFactor);
+
+    float cameraDistance = length(viewVector);
+    gridValue *= 1.0 - smoothstep(512.0, 1024.0, cameraDistance);
+
+    // decide light line or dark line from a coarse mip, so the line commits to one shade
+    // across noisy detail instead of speckling
+    vec3 decisionColor =
+      ApplyMaterial
+        ? shadeWithLight(texture2D(Material, gl_TexCoord[0].st, 4.0).rgb, light)
+        : gl_FragColor.rgb;
+
+    vec3 lineColor = adaptiveGridColor(decisionColor);
+    gl_FragColor.rgb =
+      mix(gl_FragColor.rgb, lineColor, gridValue * texturedGridAlpha(GridAlpha));
+  }
+
+  // Face.fragsh predicts the luxel grid from the properties of the map; the compiled map
+  // records where the compiler sampled each face, so the grid is read off its lightmap
+  // coordinates instead.
+  if (ShowLuxelGrid)
+  {
+    vec2 luxelCoords = gl_TexCoord[1].st * LightmapSize;
+    float luxelChange = max(length(dFdx(luxelCoords)), length(dFdy(luxelCoords)));
+
+    // an unlit face is mapped to the one fullbright texel of the atlas, so it has no grid
+    if (luxelChange > 0.0)
+    {
+      float worldChange = max(
+        length(dFdx(modelCoordinates)), length(dFdy(modelCoordinates)));
+
+      // how far apart the compiler put the samples of this face, measured off the face
+      float luxelSize = worldChange / luxelChange;
+
+      // scaling the luxels by that puts the grid in world units, like the one above
+      float luxelValue = gridAtCoords(
+        luxelCoords * luxelSize,
+        luxelSize,
+        2.0 * worldChange,
+        min(4.0 * worldChange, 1.0));
+
+      float cameraDistance = length(viewVector);
+      luxelValue *= 1.0 - smoothstep(512.0, 1024.0, cameraDistance);
+
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, LuxelGridColor, luxelValue * 0.5);
+    }
+  }
+}

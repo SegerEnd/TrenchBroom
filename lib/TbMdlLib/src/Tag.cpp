@@ -230,6 +230,16 @@ TagMatcherCallback::~TagMatcherCallback() = default;
 
 TagMatcher::~TagMatcher() = default;
 
+bool TagMatcher::matchesMaterial(const gl::Material*) const
+{
+  return false;
+}
+
+bool TagMatcher::matchesClassname(const std::string&) const
+{
+  return false;
+}
+
 void TagMatcher::enable(TagMatcherCallback&, Map&) const {}
 
 void TagMatcher::disable(TagMatcherCallback&, Map&) const {}
@@ -278,6 +288,16 @@ SmartTag& SmartTag::operator=(SmartTag&& other) = default;
 bool SmartTag::matches(const Taggable& taggable) const
 {
   return m_matcher->matches(taggable);
+}
+
+bool SmartTag::matchesMaterial(const gl::Material* material) const
+{
+  return m_matcher->matchesMaterial(material);
+}
+
+bool SmartTag::matchesClassname(const std::string& classname) const
+{
+  return m_matcher->matchesClassname(classname);
 }
 
 void SmartTag::update(Taggable& taggable) const

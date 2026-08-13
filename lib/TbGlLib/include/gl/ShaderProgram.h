@@ -76,6 +76,9 @@ public:
   void set(Gl& gl, const std::string& name, const RgbF& value);
   void set(Gl& gl, const std::string& name, const RgbaF& value);
 
+  /** Sets a uniform array of vectors, named without a subscript. */
+  void set(Gl& gl, const std::string& name, const vm::vec4f* values, size_t count);
+
   template <typename C>
   void set(Gl& gl, const std::string& name, const C& value)
     requires(AnyColor<C>)

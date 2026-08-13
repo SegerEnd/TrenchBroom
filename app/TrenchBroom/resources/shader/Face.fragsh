@@ -32,6 +32,14 @@ uniform float GridSize;
 uniform float GridAlpha;
 uniform bool ShadeFaces;
 uniform bool ShowFog;
+uniform bool ApplyLighting;
+uniform bool ApplySky;
+uniform bool TintOnly;
+uniform bool ShowLuxelGrid;
+uniform float LuxelSize;
+uniform bool LuxelWorldSpace;
+uniform vec3 LuxelGridColor;
+uniform vec2 MaterialSize;
 
 varying vec4 modelCoordinates;
 varying vec3 modelNormal;
@@ -40,6 +48,11 @@ varying vec3 viewVector;
 
 float grid(
   vec3 coords, vec3 normal, float gridSize, float minGridSize, float lineWidthFactor);
+float gridAtCoords(
+  vec2 baseCoords, float gridSize, float minGridSize, float lineWidthFactor);
+vec3 computeLighting(vec3 position, vec3 normal);
+vec3 skyColor(vec3 viewVector);
+vec3 shadeWithLight(vec3 materialColor, vec3 light);
 vec3 applySoftMapBoundsTint(vec3 inputFragColor, vec3 worldCoords);
 vec3 adaptiveGridColor(vec3 background);
 float texturedGridAlpha(float alpha);
@@ -57,14 +70,49 @@ void main()
 
   // Assume alpha masked or opaque.
   // TODO: Make this optional if we gain support for translucent textures
-  if (EnableMasked && gl_FragColor.a < 0.5)
+  // A sky face doesn't show its material at all, so a masked texel of it must not punch a
+  // hole in the sky.
+  if (EnableMasked && !ApplySky && gl_FragColor.a < 0.5)
   {
     discard;
   }
 
-  gl_FragColor = vec4(vec3(Brightness / 2.0 * gl_FragColor), gl_FragColor.a);
-  gl_FragColor = clamp(2.0 * gl_FragColor, 0.0, 1.0);
-  gl_FragColor.a = Alpha;
+  if (TintOnly)
+  {
+    // The lighting of this face is already on screen, drawn from the compiled map. All
+    // this face adds is the tint that marks it as selected, multiplied into what is
+    // there, so the face keeps its baked lighting instead of being replaced by an unlit
+    // copy of itself.
+    float brightnessCorrection =
+      1.0 / max(max(abs(TintColor.r), abs(TintColor.g)), abs(TintColor.b));
+    gl_FragColor =
+      vec4(clamp(TintColor.rgb * TintColor.a * brightnessCorrection, 0.0, 1.0), 1.0);
+    return;
+  }
+
+  if (ApplySky)
+  {
+    // Brightness is not applied to the sky, so that the editor shows the same sky as the
+    // engine.
+    gl_FragColor = vec4(skyColor(viewVector), gl_FragColor.a);
+  }
+  else if (ApplyLighting)
+  {
+    // shade the face with the light entities of the map instead of lighting it evenly.
+    // The light is combined with the material the same way the baked preview does it, so
+    // that both look alike.
+    vec3 light = computeLighting(modelCoordinates.xyz, normalize(modelNormal));
+    gl_FragColor = vec4(shadeWithLight(gl_FragColor.rgb, light), gl_FragColor.a);
+  }
+  else
+  {
+    gl_FragColor = vec4(vec3(Brightness / 2.0 * gl_FragColor), gl_FragColor.a);
+    gl_FragColor = clamp(2.0 * gl_FragColor, 0.0, 1.0);
+  }
+  // the sky stands for the open air behind the map, so it is opaque however its material
+  // is tagged: a game which marks its sky as transparent would otherwise blend it with
+  // the background and wash it out
+  gl_FragColor.a = ApplySky ? 1.0 : Alpha;
 
   if (GrayScale)
   {
@@ -80,7 +128,7 @@ void main()
     gl_FragColor = clamp(brightnessCorrection * gl_FragColor, 0.0, 1.0);
   }
 
-  if (ShadeFaces)
+  if (ShadeFaces && !ApplyLighting && !ApplySky)
   {
     // angular dimming ( can be controlled with dimStrength )
     // TODO: make view option
@@ -91,7 +139,7 @@ void main()
     gl_FragColor.rgb *= angleDim;
   }
 
-  if (ShowFog)
+  if (ShowFog && !ApplySky)
   {
     float distance = length(viewVector);
 
@@ -110,7 +158,10 @@ void main()
       mix(gl_FragColor.rgb, fogColor, clamp(fogFactor + fogBias, 0.0, maxFogAmount));
   }
 
-  if (RenderGrid && GridAlpha > 0.0)
+  // the sky stands in for an infinitely distant background, so the things which
+  // place a face in the map - the grid, the distance fog, the soft bounds - would
+  // only contradict it
+  if (RenderGrid && GridAlpha > 0.0 && !ApplySky)
   {
     vec3 coords = modelCoordinates.xyz;
 
@@ -157,5 +208,60 @@ void main()
       mix(gl_FragColor.rgb, lineColor, gridValue * texturedGridAlpha(GridAlpha));
   }
 
-  gl_FragColor.rgb = applySoftMapBoundsTint(gl_FragColor.rgb, modelCoordinates.xyz);
+  // The light compiler lights a face by sampling it on a grid, and the spacing of that
+  // grid is the resolution of its lighting. Drawing the grid makes that resolution
+  // visible while the map is built, instead of only after a compile.
+  //
+  // The compilers measure the spacing in one of two spaces (see mdl::LuxelGrid), so the
+  // grid is drawn in whichever one the map asks for: across the UV space of the face,
+  // where the scale, the offset and the rotation of its material all carry over to it, or
+  // across the two world axes the face lies over, where none of them do.
+  if (ShowLuxelGrid && !ApplySky && (LuxelWorldSpace || MaterialSize.x > 0.0))
+  {
+    float luxelValue;
+
+    // the size of a screen pixel in world units, which both branches below need
+    float worldChange = max(
+      length(dFdx(modelCoordinates.xyz)), length(dFdy(modelCoordinates.xyz)));
+
+    if (LuxelWorldSpace)
+    {
+      luxelValue = grid(
+        modelCoordinates.xyz,
+        modelNormal.xyz,
+        LuxelSize,
+        2.0 * worldChange,
+        min(4.0 * worldChange, 1.0));
+    }
+    else
+    {
+      // the UV coordinates are divided by the size of the material for the lookup above,
+      // so multiplying it back in recovers the texel coordinates the compilers space
+      // their samples across
+      vec2 coords = gl_TexCoord[0].st * MaterialSize;
+      float texelChange = max(length(dFdx(coords)), length(dFdy(coords)));
+
+      // The line width is capped at a fixed width in world units, as it is for the world
+      // grid, so that the lines keep thinning with distance instead of growing along with
+      // the grid they are drawn on and swallowing it. One world unit is a different
+      // number of texels on every face, but the ratio of the two derivatives is exactly
+      // the number of texels this face puts in a world unit.
+      float texelsPerUnit = texelChange / max(worldChange, 0.000001);
+      luxelValue = gridAtCoords(
+        coords, LuxelSize, 2.0 * texelChange, min(4.0 * texelChange, texelsPerUnit));
+    }
+
+    // fade the grid out with distance, as the world grid does, so that distant faces
+    // don't turn into a solid wash of grid lines
+    float cameraDistance = length(viewVector);
+    luxelValue *= 1.0 - smoothstep(512.0, 1024.0, cameraDistance);
+
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, LuxelGridColor, luxelValue * 0.5);
+  }
+
+  if (!ApplySky)
+  {
+    gl_FragColor.rgb =
+      applySoftMapBoundsTint(gl_FragColor.rgb, modelCoordinates.xyz);
+  }
 }

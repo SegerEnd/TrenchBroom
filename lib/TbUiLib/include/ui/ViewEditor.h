@@ -100,6 +100,11 @@ private:
 
   QButtonGroup* m_renderModeRadioGroup = nullptr;
   QCheckBox* m_shadeFacesCheckBox = nullptr;
+  QCheckBox* m_liveLightingCheckBox = nullptr;
+  QCheckBox* m_autoBakeLightingCheckBox = nullptr;
+  QCheckBox* m_lightmapOnlyCheckBox = nullptr;
+  QCheckBox* m_showLuxelGridCheckBox = nullptr;
+  QCheckBox* m_showSkyCheckBox = nullptr;
   QCheckBox* m_showFogCheckBox = nullptr;
   QCheckBox* m_showEdgesCheckBox = nullptr;
 
@@ -150,11 +155,18 @@ private:
   void showPatchesChanged(bool checked);
   void faceRenderModeChanged(int id);
   void shadeFacesChanged(bool checked);
+  void liveLightingChanged(bool checked);
+  void autoBakeLightingChanged(bool checked);
+  void lightmapOnlyChanged(bool checked);
+  void showLuxelGridChanged(bool checked);
+  void showSkyChanged(bool checked);
   void showFogChanged(bool checked);
   void showEdgesChanged(bool checked);
   void entityLinkModeChanged(int id);
   void showSoftMapBoundsChanged(bool checked);
   void restoreDefaultsClicked();
+
+  void updateLightmapOnlyEnabled();
 };
 
 class ViewPopupEditor : public QWidget

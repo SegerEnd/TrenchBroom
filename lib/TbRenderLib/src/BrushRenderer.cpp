@@ -25,14 +25,18 @@
 #include "mdl/BrushNode.h"
 #include "mdl/BrushRendererBrushCache.h"
 #include "mdl/EditorContext.h"
+#include "mdl/LuxelGrid.h"
 #include "mdl/Polyhedron.h"
+#include "mdl/SkyBox.h"
 #include "mdl/TagAttribute.h"
 #include "render/BrushRendererArrays.h"
 #include "render/RenderContext.h"
 
 #include "kd/contracts.h"
 
+#include <algorithm>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 namespace tb::render
@@ -274,8 +278,9 @@ void BrushRenderer::invalidate()
   m_invalidBrushes = m_allBrushes;
 
   contract_post(m_brushInfo.empty());
-  contract_post(m_transparentFaces->empty());
-  contract_post(m_opaqueFaces->empty());
+  contract_post(std::ranges::all_of(m_faceBatches, [](const auto& faceBatch) {
+    return faceBatch->opaqueFaces->empty() && faceBatch->transparentFaces->empty();
+  }));
 }
 
 void BrushRenderer::invalidateMaterials(const std::vector<const gl::Material*>& materials)
@@ -324,12 +329,8 @@ void BrushRenderer::clear()
 
   m_vertexArray = std::make_shared<BrushVertexArray>();
   m_edgeIndices = std::make_shared<BrushIndexArray>();
-  m_transparentFaces = std::make_shared<MaterialToBrushIndicesMap>();
-  m_opaqueFaces = std::make_shared<MaterialToBrushIndicesMap>();
+  m_faceBatches.clear();
 
-  m_opaqueFaceRenderer = FaceRenderer{m_vertexArray, m_opaqueFaces, m_faceColor};
-  m_transparentFaceRenderer =
-    FaceRenderer{m_vertexArray, m_transparentFaces, m_faceColor};
   m_edgeRenderer = IndexedEdgeRenderer{m_vertexArray, m_edgeIndices};
 }
 
@@ -414,7 +415,10 @@ void BrushRenderer::renderOpaque(RenderContext& renderContext, RenderBatch& rend
     {
       validate();
     }
-    if (renderContext.showFaces())
+    // a selection tints the faces of the compiled map which the lighting preview draws in
+    // place of the editor geometry, so it keeps drawing its faces while those are hidden
+    if (
+      renderContext.showOpaqueFaces() || (m_tint && renderContext.showLightingPreview()))
     {
       renderOpaqueFaces(renderBatch);
     }
@@ -434,7 +438,7 @@ void BrushRenderer::renderTransparent(
     {
       validate();
     }
-    if (renderContext.showFaces())
+    if (renderContext.showTransparentFaces())
     {
       renderTransparentFaces(renderBatch);
     }
@@ -443,19 +447,33 @@ void BrushRenderer::renderTransparent(
 
 void BrushRenderer::renderOpaqueFaces(RenderBatch& renderBatch)
 {
-  m_opaqueFaceRenderer.setGrayscale(m_grayscale);
-  m_opaqueFaceRenderer.setTint(m_tint);
-  m_opaqueFaceRenderer.setTintColor(m_tintColor);
-  m_opaqueFaceRenderer.render(renderBatch);
+  for (auto& faceBatch : m_faceBatches)
+  {
+    if (faceBatch->opaqueFaces->empty())
+    {
+      continue;
+    }
+    faceBatch->opaqueRenderer.setGrayscale(m_grayscale);
+    faceBatch->opaqueRenderer.setTint(m_tint);
+    faceBatch->opaqueRenderer.setTintColor(m_tintColor);
+    faceBatch->opaqueRenderer.render(renderBatch);
+  }
 }
 
 void BrushRenderer::renderTransparentFaces(RenderBatch& renderBatch)
 {
-  m_transparentFaceRenderer.setGrayscale(m_grayscale);
-  m_transparentFaceRenderer.setTint(m_tint);
-  m_transparentFaceRenderer.setTintColor(m_tintColor);
-  m_transparentFaceRenderer.setAlpha(m_transparencyAlpha);
-  m_transparentFaceRenderer.render(renderBatch);
+  for (auto& faceBatch : m_faceBatches)
+  {
+    if (faceBatch->transparentFaces->empty())
+    {
+      continue;
+    }
+    faceBatch->transparentRenderer.setGrayscale(m_grayscale);
+    faceBatch->transparentRenderer.setTint(m_tint);
+    faceBatch->transparentRenderer.setTintColor(m_tintColor);
+    faceBatch->transparentRenderer.setAlpha(m_transparencyAlpha);
+    faceBatch->transparentRenderer.render(renderBatch);
+  }
 }
 
 void BrushRenderer::renderEdges(RenderBatch& renderBatch)
@@ -479,9 +497,15 @@ void BrushRenderer::validate()
 
   contract_assert(valid());
 
-  m_opaqueFaceRenderer = FaceRenderer{m_vertexArray, m_opaqueFaces, m_faceColor};
-  m_transparentFaceRenderer =
-    FaceRenderer{m_vertexArray, m_transparentFaces, m_faceColor};
+  for (auto& faceBatch : m_faceBatches)
+  {
+    faceBatch->opaqueRenderer =
+      FaceRenderer{m_vertexArray, faceBatch->opaqueFaces, m_faceColor};
+    faceBatch->opaqueRenderer.setLuxelGrid(faceBatch->luxelGrid);
+    faceBatch->transparentRenderer =
+      FaceRenderer{m_vertexArray, faceBatch->transparentFaces, m_faceColor};
+    faceBatch->transparentRenderer.setLuxelGrid(faceBatch->luxelGrid);
+  }
   m_edgeRenderer = IndexedEdgeRenderer{m_vertexArray, m_edgeIndices};
 }
 
@@ -499,6 +523,14 @@ bool BrushRenderer::shouldDrawFaceInTransparentPass(
   {
     return true;
   }
+
+  // the sky stands for the open air behind the map and hides everything on the other side
+  // of it, so it is drawn with the opaque faces however its material is tagged
+  if (mdl::isSkyMaterial(face.materialName()))
+  {
+    return false;
+  }
+
   if (brushNode.hasAttribute(mdl::TagAttributes::Transparency))
   {
     return true;
@@ -508,6 +540,20 @@ bool BrushRenderer::shouldDrawFaceInTransparentPass(
     return true;
   }
   return false;
+}
+
+BrushRenderer::FaceBatch& BrushRenderer::faceBatchFor(const mdl::LuxelGrid& luxelGrid)
+{
+  const auto it = std::ranges::find(
+    m_faceBatches, luxelGrid, [](const auto& faceBatch) { return faceBatch->luxelGrid; });
+  if (it != std::end(m_faceBatches))
+  {
+    return **it;
+  }
+
+  auto faceBatch = std::make_unique<FaceBatch>();
+  faceBatch->luxelGrid = luxelGrid;
+  return *m_faceBatches.emplace_back(std::move(faceBatch));
 }
 
 void BrushRenderer::validateBrush(const mdl::BrushNode& brushNode)
@@ -531,6 +577,9 @@ void BrushRenderer::validateBrush(const mdl::BrushNode& brushNode)
   }
 
   BrushInfo& info = m_brushInfo[&brushNode];
+
+  info.faceBatch = &faceBatchFor(mdl::luxelGrid(brushNode));
+  auto& faceBatch = *info.faceBatch;
 
   // collect vertices
   auto& brushCache = brushNode.brushRendererBrushCache();
@@ -605,7 +654,7 @@ void BrushRenderer::validateBrush(const mdl::BrushNode& brushNode)
 
     if (transparentIndexCount > 0)
     {
-      auto& faceVboMap = *m_transparentFaces;
+      auto& faceVboMap = *faceBatch.transparentFaces;
       auto& holderPtr = faceVboMap[material];
       if (holderPtr == nullptr)
       {
@@ -641,7 +690,7 @@ void BrushRenderer::validateBrush(const mdl::BrushNode& brushNode)
 
     if (opaqueIndexCount > 0)
     {
-      auto& faceVboMap = *m_opaqueFaces;
+      auto& faceVboMap = *faceBatch.opaqueFaces;
       auto& holderPtr = faceVboMap[material];
       if (holderPtr == nullptr)
       {
@@ -724,28 +773,30 @@ void BrushRenderer::removeBrushFromVbo(const mdl::BrushNode& brushNode)
     m_edgeIndices->zeroElementsWithKey(info.edgeIndicesKey);
   }
 
+  auto& faceBatch = *info.faceBatch;
+
   for (const auto& [material, opaqueKey] : info.opaqueFaceIndicesKeys)
   {
-    auto faceIndexHolder = m_opaqueFaces->at(material);
+    auto faceIndexHolder = faceBatch.opaqueFaces->at(material);
     faceIndexHolder->zeroElementsWithKey(opaqueKey);
 
     if (!faceIndexHolder->hasValidIndices())
     {
       // There are no indices left to render for this material, so delete the <Material,
       // BrushIndexArray> entry from the map
-      m_opaqueFaces->erase(material);
+      faceBatch.opaqueFaces->erase(material);
     }
   }
   for (const auto& [material, transparentKey] : info.transparentFaceIndicesKeys)
   {
-    auto faceIndexHolder = m_transparentFaces->at(material);
+    auto faceIndexHolder = faceBatch.transparentFaces->at(material);
     faceIndexHolder->zeroElementsWithKey(transparentKey);
 
     if (!faceIndexHolder->hasValidIndices())
     {
       // There are no indices left to render for this material, so delete the <Material,
       // BrushIndexArray> entry from the map
-      m_transparentFaces->erase(material);
+      faceBatch.transparentFaces->erase(material);
     }
   }
 

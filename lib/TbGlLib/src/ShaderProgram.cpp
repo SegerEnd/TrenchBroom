@@ -184,6 +184,18 @@ void ShaderProgram::set(Gl& gl, const std::string& name, const RgbaF& value)
   set(gl, name, value.toVec());
 }
 
+void ShaderProgram::set(
+  Gl& gl, const std::string& name, const vm::vec4f* values, const size_t count)
+{
+  assert(checkActive(gl));
+  static_assert(sizeof(vm::vec4f) == 4 * sizeof(GLfloat));
+
+  gl.uniform4fv(
+    findUniformLocation(gl, name),
+    GLsizei(count),
+    reinterpret_cast<const GLfloat*>(values));
+}
+
 GLint ShaderProgram::findAttributeLocation(Gl& gl, const std::string& name) const
 {
   auto it = m_attributeCache.find(name);

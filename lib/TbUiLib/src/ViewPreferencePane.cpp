@@ -81,6 +81,18 @@ constexpr float brightnessFromUI(const int value)
 
 static_assert(0 == brightnessToUI(brightnessFromUI(0)));
 
+constexpr int exposureToUI(const float value)
+{
+  return int(vm::round(100.0f * value));
+}
+
+constexpr float exposureFromUI(const int value)
+{
+  return float(value) / 100.0f;
+}
+
+static_assert(100 == exposureToUI(exposureFromUI(100)));
+
 } // namespace
 
 ViewPreferencePane::ViewPreferencePane(QWidget* parent)
@@ -145,6 +157,11 @@ QWidget* ViewPreferencePane::createViewPreferences()
   m_brightnessSlider->setMaximumWidth(400);
   m_brightnessSlider->setToolTip(
     "Sets the brightness for materials and model skins in the 3D editing view.");
+  m_lightingPreviewExposureSlider =
+    new SliderWithLabel{exposureToUI(0.0f), exposureToUI(4.0f)};
+  m_lightingPreviewExposureSlider->setMaximumWidth(400);
+  m_lightingPreviewExposureSlider->setToolTip(
+    "Scales the baked lighting shown by the lighting preview in the 3D editing view.");
   m_gridAlphaSlider = new SliderWithLabel{0, 100};
   m_gridAlphaSlider->setMaximumWidth(400);
   m_gridAlphaSlider->setToolTip(
@@ -203,6 +220,7 @@ QWidget* ViewPreferencePane::createViewPreferences()
   layout->addSection("Map Views");
   layout->addRow("Layout", viewLayoutLayout);
   layout->addRow("Brightness", m_brightnessSlider);
+  layout->addRow("Lighting preview exposure", m_lightingPreviewExposureSlider);
   layout->addRow("Grid", m_gridAlphaSlider);
   layout->addRow("FOV", m_fovSlider);
   layout->addRow("Show axes", m_showAxes);
@@ -237,6 +255,11 @@ void ViewPreferencePane::bindEvents()
     &SliderWithLabel::valueChanged,
     this,
     &ViewPreferencePane::brightnessChanged);
+  connect(
+    m_lightingPreviewExposureSlider,
+    &SliderWithLabel::valueChanged,
+    this,
+    &ViewPreferencePane::lightingPreviewExposureChanged);
   connect(
     m_gridAlphaSlider,
     &SliderWithLabel::valueChanged,
@@ -287,6 +310,7 @@ void ViewPreferencePane::doResetToDefaults()
   prefs.resetToDefault(Preferences::MapViewLayout);
   prefs.resetToDefault(Preferences::Link2DCameras);
   prefs.resetToDefault(Preferences::Brightness);
+  prefs.resetToDefault(Preferences::LightmapPreviewExposure);
   prefs.resetToDefault(Preferences::GridAlpha);
   prefs.resetToDefault(Preferences::CameraFov);
   prefs.resetToDefault(Preferences::ShowAxes);
@@ -303,6 +327,8 @@ void ViewPreferencePane::updateControls()
   const auto layoutBlocker = QSignalBlocker{m_layoutCombo};
   const auto link2DCamerasBlocker = QSignalBlocker{m_link2dCameras};
   const auto brightnessBlocker = QSignalBlocker{m_brightnessSlider};
+  const auto lightingPreviewExposureBlocker =
+    QSignalBlocker{m_lightingPreviewExposureSlider};
   const auto gridAlphaBlocker = QSignalBlocker{m_gridAlphaSlider};
   const auto fovBlocker = QSignalBlocker{m_fovSlider};
 
@@ -323,6 +349,8 @@ void ViewPreferencePane::updateControls()
   m_link2dCameras->setChecked(prefs.getPendingValue(Preferences::Link2DCameras));
   m_brightnessSlider->setValue(
     brightnessToUI(prefs.getPendingValue(Preferences::Brightness)));
+  m_lightingPreviewExposureSlider->setValue(
+    exposureToUI(prefs.getPendingValue(Preferences::LightmapPreviewExposure)));
   m_gridAlphaSlider->setRatio(prefs.getPendingValue(Preferences::GridAlpha));
   m_fovSlider->setValue(int(prefs.getPendingValue(Preferences::CameraFov)));
 
@@ -403,6 +431,12 @@ void ViewPreferencePane::brightnessChanged(const int value)
 {
   auto& prefs = PreferenceManager::instance();
   prefs.set(Preferences::Brightness, brightnessFromUI(value));
+}
+
+void ViewPreferencePane::lightingPreviewExposureChanged(const int value)
+{
+  auto& prefs = PreferenceManager::instance();
+  prefs.set(Preferences::LightmapPreviewExposure, exposureFromUI(value));
 }
 
 void ViewPreferencePane::gridAlphaChanged(const int /* value */)

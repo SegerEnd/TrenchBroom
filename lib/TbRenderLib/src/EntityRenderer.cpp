@@ -27,6 +27,7 @@
 #include "mdl/EntityDefinition.h"
 #include "mdl/EntityModelManager.h"
 #include "mdl/EntityNode.h"
+#include "mdl/LightSources.h"
 #include "render/RenderBatch.h"
 #include "render/RenderContext.h"
 #include "render/RenderService.h"
@@ -538,7 +539,26 @@ gl::AttrString EntityRenderer::entityString(const mdl::EntityNode& entityNode) c
 
 const Color& EntityRenderer::boundsColor(const mdl::EntityNode& entityNode) const
 {
-  if (const auto* definition = entityNode.entity().definition())
+  const auto& entity = entityNode.entity();
+
+  // A light draws its box in the color of the light it casts, so that the colors a map is
+  // lit with can be read from the 3D view without opening every light in turn. Only the
+  // hue of the light is shown: the box is drawn at full brightness however dim the light
+  // is, because a dim light would otherwise draw a box too dark to make out.
+  if (mdl::isLightEntity(entity))
+  {
+    if (const auto color = mdl::lightColor(entity))
+    {
+      if (const auto maxComponent = vm::get_abs_max_component(*color); maxComponent > 0.0f)
+      {
+        const auto hue = *color / maxComponent;
+        m_lightBoundsColor = Color{RgbaF{RgbF{hue.x(), hue.y(), hue.z()}, 1.0f}};
+        return m_lightBoundsColor;
+      }
+    }
+  }
+
+  if (const auto* definition = entity.definition())
   {
     return definition->color;
   }

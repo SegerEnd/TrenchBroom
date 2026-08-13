@@ -114,6 +114,10 @@ MapDocument::~MapDocument()
   {
     unloadPortalFile();
   }
+  if (isLightingPreviewLoaded())
+  {
+    unloadLightingPreview();
+  }
 }
 
 Result<void> MapDocument::create(
@@ -337,6 +341,105 @@ void MapDocument::unloadPortalFile()
 
   logger().info() << "Unloaded portal file";
   portalFileWasUnloadedNotifier();
+}
+
+const mdl::LightmapPreview* MapDocument::lightmapPreview() const
+{
+  return m_lightingPreviewFile ? &m_lightingPreviewFile->preview : nullptr;
+}
+
+std::filesystem::path MapDocument::lightingPreviewPath() const
+{
+  return m_lightingPreviewFile ? m_lightingPreviewFile->path : std::filesystem::path{};
+}
+
+std::optional<LightingPreviewSource> MapDocument::lightingPreviewSource() const
+{
+  return m_lightingPreviewFile ? std::optional{m_lightingPreviewFile->source}
+                               : std::nullopt;
+}
+
+void MapDocument::loadLightingPreview(std::filesystem::path path)
+{
+  static_assert(
+    !std::is_reference_v<decltype(path)>,
+    "path must be passed by value because reloadLightingPreview() passes the path of the "
+    "loaded lighting preview");
+
+  if (isLightingPreviewLoaded())
+  {
+    unloadLightingPreview();
+  }
+
+  mdl::loadLightmapPreview(path) | kdl::transform([&](auto preview) {
+    logger().info() << "Loaded lighting preview " << path;
+    showLightingPreview(std::move(preview), std::move(path), LightingPreviewSource::File);
+  }) | kdl::transform_error([&](auto e) {
+    logger().error() << "Couldn't load lighting preview " << path << ": " << e.msg;
+    m_lightingPreviewFile = std::nullopt;
+  });
+}
+
+void MapDocument::setLightingPreview(
+  mdl::LightmapPreview preview, std::filesystem::path path)
+{
+  showLightingPreview(std::move(preview), std::move(path), LightingPreviewSource::Bake);
+}
+
+void MapDocument::showLightingPreview(
+  mdl::LightmapPreview preview,
+  std::filesystem::path path,
+  const LightingPreviewSource source)
+{
+  if (preview.overflowSurfaceCount > 0)
+  {
+    logger().warn() << "The lighting preview holds more lightmaps than its atlas: "
+                    << preview.overflowSurfaceCount
+                    << " faces are shown at full brightness";
+  }
+
+  m_lightingPreviewFile =
+    LightingPreviewFile{std::move(preview), std::move(path), source};
+  m_lightingPreviewStale = false;
+  lightingPreviewWasLoadedNotifier();
+}
+
+bool MapDocument::isLightingPreviewLoaded() const
+{
+  return m_lightingPreviewFile != std::nullopt;
+}
+
+bool MapDocument::isLightingPreviewStale() const
+{
+  return m_lightingPreviewStale;
+}
+
+void MapDocument::setLightingPreviewStale()
+{
+  m_lightingPreviewStale = true;
+}
+
+bool MapDocument::canReloadLightingPreview() const
+{
+  return m_lightingPreviewFile
+         && mdl::canLoadLightmapPreview(m_lightingPreviewFile->path);
+}
+
+void MapDocument::reloadLightingPreview()
+{
+  contract_pre(isLightingPreviewLoaded());
+
+  loadLightingPreview(m_lightingPreviewFile->path);
+}
+
+void MapDocument::unloadLightingPreview()
+{
+  contract_pre(isLightingPreviewLoaded());
+
+  m_lightingPreviewFile = std::nullopt;
+
+  logger().info() << "Unloaded lighting preview";
+  lightingPreviewWasUnloadedNotifier();
 }
 
 void MapDocument::connectObservers()

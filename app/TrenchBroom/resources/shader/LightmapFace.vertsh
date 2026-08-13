@@ -1,0 +1,42 @@
+#version 120
+
+/*
+ Copyright (C) 2026 Kristian Duske
+
+ This file is part of TrenchBroom.
+
+ TrenchBroom is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ TrenchBroom is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+uniform vec2 MaterialSize;
+uniform vec3 CameraPosition;
+
+varying vec3 modelCoordinates;
+varying vec3 modelNormal;
+varying vec3 viewVector;
+
+void main(void)
+{
+  gl_Position = gl_ProjectionMatrix * gl_ModelViewMatrix * gl_Vertex;
+
+  // the compiled map stores material coordinates in texels
+  gl_TexCoord[0] = vec4(gl_MultiTexCoord0.st / MaterialSize, 0.0, 1.0);
+  gl_TexCoord[1] = gl_MultiTexCoord1;
+
+  // the grid is drawn across these, as it is on the faces of the editor
+  modelCoordinates = gl_Vertex.xyz;
+  modelNormal = gl_Normal;
+
+  viewVector = CameraPosition - gl_Vertex.xyz;
+}

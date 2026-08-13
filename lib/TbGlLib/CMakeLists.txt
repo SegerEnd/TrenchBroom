@@ -37,6 +37,7 @@ target_sources(TbGlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Shader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ShaderManager.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ShaderProgram.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/CubeTexture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Texture.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TextureBuffer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/TextureFont.cpp

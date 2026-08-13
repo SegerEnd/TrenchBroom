@@ -91,6 +91,8 @@
 #include "ui/InfoPanel.h"
 #include "ui/Inspector.h"
 #include "ui/LaunchGameEngineDialog.h"
+#include "ui/LightingPreviewSession.h"
+#include "ui/LightingPreviewWatcher.h"
 #include "ui/MapDocument.h"
 #include "ui/MapView2D.h"
 #include "ui/MapViewBase.h"
@@ -117,6 +119,7 @@
 #include "kd/contracts.h"
 #include "kd/k.h"
 #include "kd/overload.h"
+#include "kd/path_utils.h"
 #include "kd/ranges/to.h"
 #include "kd/string_format.h"
 #include "kd/string_utils.h"
@@ -177,6 +180,10 @@ MapWindow::MapWindow(AppController& appController, std::unique_ptr<MapDocument> 
   , m_updateStatusBarSignalDelayer{new SignalDelayer{500ms, this}}
 {
   contract_pre(m_document != nullptr);
+
+  // must exist before the menus are created, because they query its state
+  m_lightingPreviewSession = std::make_unique<LightingPreviewSession>(*m_document, this);
+  m_lightingPreviewWatcher = std::make_unique<LightingPreviewWatcher>(*m_document, this);
 
   setAttribute(Qt::WA_DeleteOnClose);
   setObjectName("MapWindow");
@@ -785,6 +792,10 @@ void MapWindow::connectObservers()
     this, &MapWindow::portalFileDidChange);
   m_notifierConnection += m_document->portalFileWasUnloadedNotifier.connect(
     this, &MapWindow::portalFileDidChange);
+  m_notifierConnection += m_document->lightingPreviewWasLoadedNotifier.connect(
+    this, &MapWindow::lightingPreviewDidChange);
+  m_notifierConnection += m_document->lightingPreviewWasUnloadedNotifier.connect(
+    this, &MapWindow::lightingPreviewDidChange);
 
   m_notifierConnection += m_document->modificationStateDidChangeNotifier.connect(
     this, &MapWindow::mapModificationStateDidChange);
@@ -950,6 +961,11 @@ void MapWindow::pointFileDidChange()
 }
 
 void MapWindow::portalFileDidChange()
+{
+  updateActionStateDelayed();
+}
+
+void MapWindow::lightingPreviewDidChange()
 {
   updateActionStateDelayed();
 }
@@ -1266,6 +1282,58 @@ bool MapWindow::canUnloadPortalFile() const
 bool MapWindow::canReloadPortalFile() const
 {
   return m_document->canReloadPortalFile();
+}
+
+void MapWindow::loadLightingPreview()
+{
+  const auto& map = m_document->map();
+  const auto path = map.path();
+
+  // the compiled map is usually written next to the map file
+  const auto defaultPath =
+    !path.empty() ? pathAsQPath(kdl::path_replace_extension(path, ".bsp")) : QString{};
+
+  const auto fileName = QFileDialog::getOpenFileName(
+    this,
+    tr("Load Lighting Preview"),
+    defaultPath,
+    "Compiled maps (*.bsp);;Any files (*.*)");
+
+  if (!fileName.isEmpty())
+  {
+    m_document->loadLightingPreview(pathFromQString(fileName));
+  }
+}
+
+void MapWindow::reloadLightingPreview()
+{
+  if (canReloadLightingPreview())
+  {
+    m_document->reloadLightingPreview();
+  }
+}
+
+void MapWindow::unloadLightingPreview()
+{
+  if (canUnloadLightingPreview())
+  {
+    m_document->unloadLightingPreview();
+  }
+}
+
+bool MapWindow::canReloadLightingPreview() const
+{
+  return m_document->canReloadLightingPreview();
+}
+
+bool MapWindow::canUnloadLightingPreview() const
+{
+  return m_document->isLightingPreviewLoaded();
+}
+
+void MapWindow::toggleAutoBakeLighting()
+{
+  togglePref(Preferences::AutoBakeLighting);
 }
 
 void MapWindow::reloadMaterialCollections()

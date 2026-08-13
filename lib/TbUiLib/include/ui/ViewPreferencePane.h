@@ -37,6 +37,7 @@ private:
   QComboBox* m_layoutCombo = nullptr;
   QCheckBox* m_link2dCameras = nullptr;
   SliderWithLabel* m_brightnessSlider = nullptr;
+  SliderWithLabel* m_lightingPreviewExposureSlider = nullptr;
   SliderWithLabel* m_gridAlphaSlider = nullptr;
   SliderWithLabel* m_fovSlider = nullptr;
   QCheckBox* m_showAxes = nullptr;
@@ -65,6 +66,7 @@ private slots:
   void layoutChanged(int index);
   void link2dCamerasChanged(int state);
   void brightnessChanged(int value);
+  void lightingPreviewExposureChanged(int value);
   void gridAlphaChanged(int value);
   void fovChanged(int value);
   void showAxesChanged(int state);

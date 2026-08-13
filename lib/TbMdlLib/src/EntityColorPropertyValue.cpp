@@ -21,8 +21,13 @@
 
 #include "mdl/EntityDefinition.h"
 
+#include "kd/overload.h"
 #include "kd/reflection_impl.h"
 #include "kd/result_fold.h"
+#include "kd/string_compare.h"
+
+#include <algorithm>
+#include <array>
 
 #include <fmt/format.h>
 #include <fmt/ostream.h>
@@ -33,6 +38,10 @@ namespace tb::mdl
 {
 namespace
 {
+
+/** The names a game gives a color property when its entity definitions don't type it. */
+constexpr auto ColorPropertyKeyPatterns =
+  std::array{"color", "*_color", "*_color2", "*_colour"};
 
 template <std::ranges::range R>
 Result<std::vector<float>> parseExtraColorComponents(const R& parts)
@@ -77,6 +86,33 @@ std::string entityColorPropertyToString(
 } // namespace
 
 kdl_reflect_impl(EntityColorPropertyValue);
+
+Result<EntityColorPropertyValue> parseEntityColorPropertyValue(
+  const std::string& propertyValue)
+{
+  return parseEntityColorPropertyValue<Rgb>(propertyValue);
+}
+
+bool isColorProperty(const EntityDefinition* entityDefinition, const std::string& key)
+{
+  if (const auto* propertyDefinition = getPropertyDefinition(entityDefinition, key))
+  {
+    if (std::visit(
+          kdl::overload(
+            [](const PropertyValueTypes::Color<Rgb>&) { return true; },
+            [](const PropertyValueTypes::Color<RgbF>&) { return true; },
+            [](const PropertyValueTypes::Color<RgbB>&) { return true; },
+            [](const auto&) { return false; }),
+          propertyDefinition->valueType))
+    {
+      return true;
+    }
+  }
+
+  return std::ranges::any_of(ColorPropertyKeyPatterns, [&](const auto& pattern) {
+    return kdl::cs::str_matches_glob(key, pattern);
+  });
+}
 
 Result<EntityColorPropertyValue> parseEntityColorPropertyValue(
   const EntityDefinition* entityDefinition,

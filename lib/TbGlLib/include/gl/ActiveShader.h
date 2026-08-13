@@ -21,6 +21,9 @@
 
 #include "gl/ShaderProgram.h"
 
+#include "vm/vec.h"
+
+#include <cstddef>
 #include <string>
 
 namespace tb::gl
@@ -45,6 +48,12 @@ public:
   void set(const std::string& name, const T& value)
   {
     m_program.set(m_gl, name, value);
+  }
+
+  /** Sets a whole uniform array of vectors at once. */
+  void set(const std::string& name, const vm::vec4f* values, const std::size_t count)
+  {
+    m_program.set(m_gl, name, values, count);
   }
 
   ShaderProgram& program();

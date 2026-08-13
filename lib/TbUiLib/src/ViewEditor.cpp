@@ -523,6 +523,27 @@ QWidget* ViewEditor::createRendererPanel(QWidget* parent)
   }
 
   m_shadeFacesCheckBox = new QCheckBox{tr("Shade faces")};
+  m_liveLightingCheckBox = new QCheckBox{tr("Live lighting")};
+  m_liveLightingCheckBox->setToolTip(
+    tr("Shade the faces in the 3D view with the light entities of the map, updating "
+       "while the map is edited. Casts no shadows and shows no bounced light."));
+  m_showSkyCheckBox = new QCheckBox{tr("Show sky")};
+  m_showSkyCheckBox->setToolTip(
+    tr("Show the sky of the map on its sky faces, loaded from the \"sky\" property of "
+       "worldspawn."));
+  m_autoBakeLightingCheckBox = new QCheckBox{tr("Auto bake lighting")};
+  m_autoBakeLightingCheckBox->setToolTip(
+    tr("Run the light compiler in the background while the map is edited, and show the "
+       "baked lighting in the 3D view."));
+  m_showLuxelGridCheckBox = new QCheckBox{tr("Show luxel grid")};
+  m_showLuxelGridCheckBox->setToolTip(
+    tr("Show the grid the light compiler will sample the faces on, which is the "
+       "resolution of their lighting. Set by the \"_lightmap_scale\" or "
+       "\"_world_units_per_luxel\" property of worldspawn."));
+  m_lightmapOnlyCheckBox = new QCheckBox{tr("Lightmap only")};
+  m_lightmapOnlyCheckBox->setToolTip(
+    tr("Show the lighting on its own, with the materials turned off. Makes the shape of "
+       "the light easier to read."));
   m_showFogCheckBox = new QCheckBox{tr("Use fog")};
   m_showEdgesCheckBox = new QCheckBox{tr("Show edges")};
 
@@ -556,6 +577,28 @@ QWidget* ViewEditor::createRendererPanel(QWidget* parent)
     &QAbstractButton::clicked,
     this,
     &ViewEditor::shadeFacesChanged);
+  connect(
+    m_liveLightingCheckBox,
+    &QAbstractButton::clicked,
+    this,
+    &ViewEditor::liveLightingChanged);
+  connect(
+    m_showSkyCheckBox, &QAbstractButton::clicked, this, &ViewEditor::showSkyChanged);
+  connect(
+    m_autoBakeLightingCheckBox,
+    &QAbstractButton::clicked,
+    this,
+    &ViewEditor::autoBakeLightingChanged);
+  connect(
+    m_lightmapOnlyCheckBox,
+    &QAbstractButton::clicked,
+    this,
+    &ViewEditor::lightmapOnlyChanged);
+  connect(
+    m_showLuxelGridCheckBox,
+    &QAbstractButton::clicked,
+    this,
+    &ViewEditor::showLuxelGridChanged);
   connect(
     m_showFogCheckBox, &QAbstractButton::clicked, this, &ViewEditor::showFogChanged);
   connect(
@@ -593,6 +636,11 @@ QWidget* ViewEditor::createRendererPanel(QWidget* parent)
   }
 
   layout->addWidget(m_shadeFacesCheckBox);
+  layout->addWidget(m_liveLightingCheckBox);
+  layout->addWidget(m_autoBakeLightingCheckBox);
+  layout->addWidget(m_lightmapOnlyCheckBox);
+  layout->addWidget(m_showLuxelGridCheckBox);
+  layout->addWidget(m_showSkyCheckBox);
   layout->addWidget(m_showFogCheckBox);
   layout->addWidget(m_showEdgesCheckBox);
 
@@ -663,6 +711,12 @@ void ViewEditor::refreshRendererPanel()
     QString::fromStdString(pref(Preferences::FaceRenderMode)),
     true);
   m_shadeFacesCheckBox->setChecked(pref(Preferences::ShadeFaces));
+  m_liveLightingCheckBox->setChecked(pref(Preferences::LiveLighting));
+  m_autoBakeLightingCheckBox->setChecked(pref(Preferences::AutoBakeLighting));
+  m_lightmapOnlyCheckBox->setChecked(pref(Preferences::LightmapOnly));
+  updateLightmapOnlyEnabled();
+  m_showLuxelGridCheckBox->setChecked(pref(Preferences::ShowLuxelGrid));
+  m_showSkyCheckBox->setChecked(pref(Preferences::ShowSky));
   m_showFogCheckBox->setChecked(pref(Preferences::ShowFog));
   m_showEdgesCheckBox->setChecked(pref(Preferences::ShowEdges));
   checkButtonInGroup(
@@ -753,6 +807,40 @@ void ViewEditor::shadeFacesChanged(const bool checked)
   setPref(Preferences::ShadeFaces, checked);
 }
 
+void ViewEditor::liveLightingChanged(const bool checked)
+{
+  setPref(Preferences::LiveLighting, checked);
+  updateLightmapOnlyEnabled();
+}
+
+void ViewEditor::autoBakeLightingChanged(const bool checked)
+{
+  setPref(Preferences::AutoBakeLighting, checked);
+  updateLightmapOnlyEnabled();
+}
+
+void ViewEditor::lightmapOnlyChanged(const bool checked)
+{
+  setPref(Preferences::LightmapOnly, checked);
+}
+
+void ViewEditor::showLuxelGridChanged(const bool checked)
+{
+  setPref(Preferences::ShowLuxelGrid, checked);
+}
+
+void ViewEditor::updateLightmapOnlyEnabled()
+{
+  // the materials are only replaced by the lighting where there is lighting to show
+  m_lightmapOnlyCheckBox->setEnabled(
+    pref(Preferences::LiveLighting) || pref(Preferences::AutoBakeLighting));
+}
+
+void ViewEditor::showSkyChanged(const bool checked)
+{
+  setPref(Preferences::ShowSky, checked);
+}
+
 void ViewEditor::showFogChanged(const bool checked)
 {
   setPref(Preferences::ShowFog, checked);
@@ -796,6 +884,11 @@ void ViewEditor::restoreDefaultsClicked()
   prefs.resetToDefault(Preferences::ShowPointEntityBounds);
   prefs.resetToDefault(Preferences::ShowPointEntityModels);
   prefs.resetToDefault(Preferences::FaceRenderMode);
+  prefs.resetToDefault(Preferences::LiveLighting);
+  prefs.resetToDefault(Preferences::AutoBakeLighting);
+  prefs.resetToDefault(Preferences::LightmapOnly);
+  prefs.resetToDefault(Preferences::ShowLuxelGrid);
+  prefs.resetToDefault(Preferences::ShowSky);
   prefs.resetToDefault(Preferences::ShadeFaces);
   prefs.resetToDefault(Preferences::ShowFog);
   prefs.resetToDefault(Preferences::ShowEdges);

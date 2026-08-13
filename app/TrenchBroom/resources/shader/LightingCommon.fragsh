@@ -1,0 +1,50 @@
+#version 120
+
+/*
+ Copyright (C) 2026 Kristian Duske
+
+ This file is part of TrenchBroom.
+
+ TrenchBroom is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ TrenchBroom is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+/*
+ Shared by the two shaders which draw the lighting preview: Face.fragsh, which shades with
+ the light entities while the map is edited, and LightmapFace.fragsh, which shades with
+ the lightmaps once it has been compiled.
+ */
+
+uniform samplerCube Sky;
+uniform bool LightmapOnly;
+uniform float LightingExposure;
+
+/**
+ * The color of the sky along the given view vector. The sky lies at an infinite distance,
+ * so it is sampled with the direction a fragment is seen from rather than its position.
+ */
+vec3 skyColor(vec3 viewVector)
+{
+  return textureCube(Sky, normalize(-viewVector)).rgb;
+}
+
+/**
+ * Combines the color of a material with the light which reaches it. Showing the lighting
+ * on its own replaces the material with white so that the light reads at its own value;
+ * the caller samples the material either way, so masked faces keep their cutouts.
+ */
+vec3 shadeWithLight(vec3 materialColor, vec3 light)
+{
+  vec3 base = LightmapOnly ? vec3(1.0) : materialColor;
+  return clamp(base * light * LightingExposure, 0.0, 1.0);
+}

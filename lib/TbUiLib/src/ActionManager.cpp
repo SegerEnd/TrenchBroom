@@ -942,6 +942,38 @@ void ActionManager::createFileMenu()
   }));
   fileMenu.addSeparator();
   fileMenu.addItem(addAction(Action{
+    "Menu/File/Load Lighting Preview...",
+    "Load Lighting Preview...",
+    ActionContext::Any,
+    KeySequence{},
+    [](auto& context) { context.mapWindow().loadLightingPreview(); },
+    [](const auto& context) { return context.hasDocument(); },
+    std::nullopt,
+    std::nullopt,
+    "Show the lighting baked into a compiled map in the 3D view",
+  }));
+  fileMenu.addItem(addAction(Action{
+    "Menu/File/Reload Lighting Preview",
+    "Reload Lighting Preview",
+    ActionContext::Any,
+    KeySequence{},
+    [](auto& context) { context.mapWindow().reloadLightingPreview(); },
+    [](const auto& context) {
+      return context.hasDocument() && context.mapWindow().canReloadLightingPreview();
+    },
+  }));
+  fileMenu.addItem(addAction(Action{
+    "Menu/File/Unload Lighting Preview",
+    "Unload Lighting Preview",
+    ActionContext::Any,
+    KeySequence{},
+    [](auto& context) { context.mapWindow().unloadLightingPreview(); },
+    [](const auto& context) {
+      return context.hasDocument() && context.mapWindow().canUnloadLightingPreview();
+    },
+  }));
+  fileMenu.addSeparator();
+  fileMenu.addItem(addAction(Action{
     "Menu/File/Reload Material Collections",
     "Reload Material Collections",
     ActionContext::Any,
@@ -1838,6 +1870,19 @@ void ActionManager::createViewMenu()
     KeySequence{"Ctrl+Shift+I"},
     [](auto& context) { context.mapWindow().showAll(); },
     [](const auto& context) { return context.hasDocument(); },
+  }));
+  viewMenu.addSeparator();
+  viewMenu.addItem(addAction(Action{
+    "Menu/View/Auto Bake Lighting",
+    "Auto Bake Lighting",
+    ActionContext::Any,
+    KeySequence{"Ctrl+Shift+B"},
+    [](auto& context) { context.mapWindow().toggleAutoBakeLighting(); },
+    [](const auto& context) { return context.hasDocument(); },
+    [](const auto&) { return pref(Preferences::AutoBakeLighting); },
+    std::nullopt,
+    "Run the light compiler in the background while the map is edited, and show the "
+    "baked lighting in the 3D view",
   }));
   viewMenu.addSeparator();
   viewMenu.addItem(addAction(Action{

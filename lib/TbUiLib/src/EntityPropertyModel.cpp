@@ -29,6 +29,7 @@
 
 #include "base/Macros.h"
 #include "mdl/Entity.h"
+#include "mdl/EntityColorPropertyValue.h"
 #include "mdl/EntityDefinition.h"
 #include "mdl/EntityDefinitionManager.h"
 #include "mdl/EntityDefinitionUtils.h"
@@ -764,6 +765,10 @@ QVariant EntityPropertyModel::data(const QModelIndex& index, const int role) con
       {
         return QVariant{loadSVGIcon("Locked_small.svg")};
       }
+      if (const auto color = propertyColor(index))
+      {
+        return QVariant{*color};
+      }
     }
     return {};
   }
@@ -854,6 +859,69 @@ QVariant EntityPropertyModel::data(const QModelIndex& index, const int role) con
   }
 
   return QVariant{};
+}
+
+std::optional<QColor> EntityPropertyModel::propertyColor(const QModelIndex& index) const
+{
+  if (!index.isValid() || index.row() < 0 || index.row() >= int(m_rows.size()))
+  {
+    return std::nullopt;
+  }
+
+  const auto& row = m_rows.at(size_t(index.row()));
+  const auto& nodes = m_document.map().selection().allEntities();
+  if (
+    nodes.empty() || !row.valueMutable
+    || row.valueState == ValueState::MultipleValues)
+  {
+    return std::nullopt;
+  }
+
+  const auto* definition = nodes.front()->entity().definition();
+  if (!mdl::isColorProperty(definition, row.key))
+  {
+    return std::nullopt;
+  }
+
+  return mdl::parseEntityColorPropertyValue(row.value)
+         | kdl::transform([](const auto& parsed) {
+             const auto rgb = parsed.color.template to<RgbB>();
+             return std::optional{QColor{
+               rgb.template get<ColorChannel::r>(),
+               rgb.template get<ColorChannel::g>(),
+               rgb.template get<ColorChannel::b>()}};
+           })
+         | kdl::value_or(std::nullopt);
+}
+
+bool EntityPropertyModel::setPropertyColor(const QModelIndex& index, const QColor& color)
+{
+  if (!index.isValid() || index.row() < 0 || index.row() >= int(m_rows.size()))
+  {
+    return false;
+  }
+
+  const auto& row = m_rows.at(size_t(index.row()));
+  const auto& nodes = m_document.map().selection().allEntities();
+  if (nodes.empty())
+  {
+    return false;
+  }
+
+  const auto* definition = nodes.front()->entity().definition();
+
+  // the components a game keeps after the color, such as a brightness, are carried over
+  return mdl::parseEntityColorPropertyValue(row.value)
+         | kdl::and_then([&](auto parsed) {
+             parsed.color = Rgb{RgbB{
+               uint8_t(color.red()), uint8_t(color.green()), uint8_t(color.blue())}};
+             return mdl::entityColorPropertyToString(definition, row.key, parsed);
+           })
+         | kdl::transform([&](const auto& value) {
+             return setData(
+               index, QString::fromStdString(value), Qt::EditRole);
+           })
+         | kdl::value_or(false);
 }
 
 bool EntityPropertyModel::setData(

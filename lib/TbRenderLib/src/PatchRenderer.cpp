@@ -399,6 +399,17 @@ void PatchRenderer::render(RenderContext& context)
   shader.set("ShowFog", showFog);
   shader.set("Alpha", 1.0f);
   shader.set("EnableMasked", false);
+
+  // patches are sampled on the layout of the world, not on one a brush entity asks for
+  const auto& luxelGrid = context.luxelGrid();
+  shader.set("ShowLuxelGrid", luxelGrid.has_value());
+  if (luxelGrid)
+  {
+    shader.set("LuxelSize", luxelGrid->size);
+    shader.set("LuxelWorldSpace", luxelGrid->worldSpace);
+    shader.set("LuxelGridColor", prefs.get(Preferences::LuxelGridColor).to<RgbF>());
+  }
+
   shader.set("ShowSoftMapBounds", !context.softMapBounds().is_empty());
   shader.set("SoftMapBoundsMin", context.softMapBounds().min);
   shader.set("SoftMapBoundsMax", context.softMapBounds().max);

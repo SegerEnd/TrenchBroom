@@ -714,6 +714,20 @@ void MapRenderer::nodesDidChange(const std::vector<mdl::Node*>& nodes)
     // change.
     updateAndInvalidateNode(*node);
   }
+
+  for (auto* node : nodes)
+  {
+    // the faces of a brush are batched by the luxel grid its entity asks for, so changing
+    // an entity has to reach its brushes; the ancestors above are deliberately left out
+    node->accept(kdl::overload(
+      [&](mdl::WorldNode& worldNode) { updateAndInvalidateNodeRecursive(worldNode); },
+      [](mdl::LayerNode&) {},
+      [](mdl::GroupNode&) {},
+      [&](mdl::EntityNode& entityNode) { updateAndInvalidateNodeRecursive(entityNode); },
+      [](mdl::BrushNode&) {},
+      [](mdl::PatchNode&) {}));
+  }
+
   invalidateEntityLinkRenderer();
   invalidateGroupLinkRenderer();
 }

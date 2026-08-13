@@ -1,0 +1,203 @@
+#version 120
+
+/*
+ Copyright (C) 2026 Kristian Duske
+
+ This file is part of TrenchBroom.
+
+ TrenchBroom is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ TrenchBroom is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+/*
+ Shades a surface with the light entities of the map, using the formulas of the light
+ compiler, so that the lighting of a map can be judged while it is being edited. The
+ result is the value which the light compiler would bake into the lightmap, which lets
+ this preview and the compiled lighting be compared directly.
+
+ Unlike the light compiler, this shader traces no shadows: every light reaches every
+ surface which faces it, even through walls. Bounced light, ambient occlusion and surface
+ lights are missing for the same reason.
+
+ MaxLights must be kept in sync with MaxDynamicLights in render/DynamicLighting.h.
+ */
+
+#define MaxLights 12
+
+/** The distance scale which the light compiler applies to fading lights. */
+#define FalloffScale 128.0
+
+uniform int LightCount;
+uniform vec4 LightPosition[MaxLights];
+uniform vec4 LightColor[MaxLights];
+uniform vec4 LightCone[MaxLights];
+uniform vec4 LightAttenuation[MaxLights];
+
+uniform vec4 SunDirection;
+uniform vec4 SunColor;
+uniform vec4 SkyUpperLight;
+uniform vec4 SkyLowerLight;
+uniform vec4 MinLight;
+uniform float RangeScale;
+
+/**
+ * The amount of light which reaches a surface at the given distance. The formula is
+ * chosen with the "delay" property of a light entity.
+ */
+float lightValueAtDistance(
+  float brightness, float fadeScale, float formula, float falloffDistance, float dist)
+{
+  // the light compiler doesn't let a surface get closer to a light than this
+  float d = max(dist, 0.1);
+  float scaled = fadeScale * d;
+
+  // no falloff and local minlight, which ignore the falloff distance
+  if (formula > 2.5 && formula < 4.5)
+  {
+    return brightness;
+  }
+
+  // 1 / x
+  if (formula > 0.5 && formula < 1.5)
+  {
+    return brightness / (scaled / FalloffScale);
+  }
+
+  // 1 / x^2, for the second variant shifted by the distance scale
+  if (formula > 1.5)
+  {
+    float v = formula > 4.5 ? scaled + FalloffScale : scaled;
+    return brightness / ((v * v) / (FalloffScale * FalloffScale));
+  }
+
+  // linear over an explicit distance
+  if (falloffDistance > 0.0)
+  {
+    return falloffDistance > d ? brightness * (1.0 - d / falloffDistance) : 0.0;
+  }
+
+  // linear, fading out over a distance derived from the brightness. A light with a
+  // negative brightness subtracts light, and fades towards zero the same way.
+  return brightness > 0.0 ? max(brightness - scaled, 0.0) : min(brightness + scaled, 0.0);
+}
+
+/**
+ * How much the angle between the surface and the light dims it. An angle scale of 0 means
+ * that the angle has no effect at all.
+ */
+float angleTerm(float angle, float angleScale)
+{
+  return (1.0 - angleScale) + angleScale * angle;
+}
+
+/**
+ * Returns the color which the light compiler would store in the lightmap, between 0 and 1.
+ */
+vec3 computeLighting(vec3 position, vec3 normal)
+{
+  vec3 light = vec3(0.0, 0.0, 0.0);
+
+  if (SunDirection.w > 0.0)
+  {
+    // the direction of a sun is the direction in which its light travels
+    vec3 toSun = -normalize(SunDirection.xyz);
+    float angle = dot(normal, toSun);
+
+    // the light compiler lets a sun light surfaces which face away from it, because their
+    // shadow rays make them dark anyway. Without shadows, that would light them wrongly.
+    if (angle > 0.0)
+    {
+      light += SunColor.rgb * (SunDirection.w * angleTerm(angle, SunColor.w));
+    }
+  }
+
+  // the light compiler emits the light of the sky from a dome of suns, which comes down to
+  // lighting each hemisphere evenly
+  if (SkyUpperLight.w > 0.0)
+  {
+    light += SkyUpperLight.rgb
+             * (SkyUpperLight.w * angleTerm(0.5 + 0.5 * normal.z, SunColor.w));
+  }
+  if (SkyLowerLight.w > 0.0)
+  {
+    light += SkyLowerLight.rgb
+             * (SkyLowerLight.w * angleTerm(0.5 - 0.5 * normal.z, SunColor.w));
+  }
+
+  for (int i = 0; i < MaxLights; ++i)
+  {
+    if (i >= LightCount)
+    {
+      break;
+    }
+
+    vec3 delta = LightPosition[i].xyz - position;
+    float dist = length(delta);
+    vec3 toLight = dist > 0.0 ? delta / dist : normal;
+
+    // a surface which faces away from a light receives none of it at all
+    float angle = dot(normal, toLight);
+    if (angle <= 0.0)
+    {
+      continue;
+    }
+
+    float value = lightValueAtDistance(
+      LightPosition[i].w,
+      LightColor[i].w,
+      LightAttenuation[i].x,
+      LightAttenuation[i].y,
+      dist);
+    if (value == 0.0)
+    {
+      continue;
+    }
+
+    // spotlights only light surfaces within their cone, fading out linearly between the
+    // inner and the outer cone
+    float coneCosine = LightCone[i].w;
+    if (coneCosine <= 1.0)
+    {
+      float spotCosine = dot(normalize(LightCone[i].xyz), -toLight);
+      if (spotCosine < coneCosine)
+      {
+        continue;
+      }
+
+      float softConeCosine = LightAttenuation[i].w;
+      if (softConeCosine <= 1.0 && softConeCosine > coneCosine)
+      {
+        value *= clamp(
+          (spotCosine - coneCosine) / (softConeCosine - coneCosine), 0.0, 1.0);
+      }
+    }
+
+    light += LightColor[i].rgb * (value * angleTerm(angle, LightAttenuation[i].z));
+  }
+
+  // minlight raises every channel to at least its own value instead of adding to it
+  light = max(light, MinLight.rgb * MinLight.w);
+  light = max(light, vec3(0.0, 0.0, 0.0));
+
+  light *= RangeScale;
+
+  // the light compiler scales a color which is too bright down as a whole, so that its
+  // hue is kept instead of clipping towards white
+  float brightest = max(max(light.r, light.g), light.b);
+  if (brightest > 255.0)
+  {
+    light *= 255.0 / brightest;
+  }
+
+  return light / 255.0;
+}

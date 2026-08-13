@@ -22,6 +22,7 @@
 #include <QStackedLayout>
 #include <QWidget>
 
+#include "mdl/EntityColorPropertyValue.h"
 #include "mdl/EntityNodeBase.h"
 #include "mdl/GameConfig.h"
 #include "mdl/GameInfo.h"
@@ -36,7 +37,6 @@
 #include "ui/SmartWadEditor.h"
 
 #include "kd/contracts.h"
-#include "kd/functional.h"
 #include "kd/string_compare.h"
 
 namespace tb::ui
@@ -70,16 +70,6 @@ SmartPropertyEditorMatcher makeSmartTypeWithSameDefinitionEditorMatcher()
   return [](const auto& propertyKey, const auto& nodes) {
     const auto* propDef = mdl::selectPropertyDefinition(propertyKey, nodes);
     return propDef && std::holds_alternative<Type>(propDef->valueType);
-  };
-}
-
-SmartPropertyEditorMatcher makeSmartPropertyEditorKeyMatcher(
-  std::vector<std::string> patterns_)
-{
-  return [patterns = std::move(patterns_)](const auto& propertyKey, const auto& nodes) {
-    return !nodes.empty() && std::ranges::any_of(patterns, [&](const auto& pattern) {
-      return kdl::cs::str_matches_glob(propertyKey, pattern);
-    });
   };
 }
 
@@ -136,11 +126,11 @@ void SmartPropertyEditorManager::createEditors()
     },
     new SmartWadEditor{m_document, this});
   registerEditor(
-    kdl::logical_or(
-      makeSmartPropertyEditorKeyMatcher({"color", "*_color", "*_color2", "*_colour"}),
-      makeSmartTypeEditorMatcher<mdl::PropertyValueTypes::Color<RgbF>>(),
-      makeSmartTypeEditorMatcher<mdl::PropertyValueTypes::Color<RgbB>>(),
-      makeSmartTypeEditorMatcher<mdl::PropertyValueTypes::Color<Rgb>>()),
+    [](const auto& propertyKey, const auto& nodes) {
+      return !nodes.empty() && std::ranges::all_of(nodes, [&](const auto* node) {
+        return mdl::isColorProperty(node->entity().definition(), propertyKey);
+      });
+    },
     new SmartColorEditor{m_document, this});
   registerEditor(
     [](const auto&, const auto&) { return true; },

@@ -22,14 +22,18 @@
 #include "base/PreferenceManager.h"
 #include "gl/ActiveShader.h"
 #include "gl/Camera.h"
+#include "gl/CubeTexture.h"
 #include "gl/GlInterface.h"
+#include "gl/GlUtils.h"
 #include "gl/Material.h"
 #include "gl/MaterialRenderFunc.h"
 #include "gl/PrimType.h"
 #include "gl/Shaders.h"
 #include "gl/Texture.h"
+#include "mdl/SkyBox.h"
 #include "prefs/Preferences.h"
 #include "render/BrushRendererArrays.h"
+#include "render/DynamicLighting.h"
 #include "render/RenderBatch.h"
 #include "render/RenderContext.h"
 
@@ -70,11 +74,16 @@ public:
       material->activate(gl, m_minFilter, m_magFilter);
       m_shader.set("ApplyMaterial", m_applyMaterial);
       m_shader.set("Color", texture->averageColor());
+      // The luxel grid multiplies the UV coordinates back out to texel coordinates, so
+      // this has to be the size the face divided them by, clamp and all.
+      m_shader.set("MaterialSize", vm::max(texture->sizef(), vm::vec2f{1, 1}));
     }
     else
     {
       m_shader.set("ApplyMaterial", false);
       m_shader.set("Color", m_defaultColor);
+      // without a material there are no texel coordinates to draw the luxel grid across
+      m_shader.set("MaterialSize", vm::vec2f{0, 0});
     }
   }
 
@@ -119,6 +128,11 @@ void FaceRenderer::setTintColor(const Color& color)
 void FaceRenderer::setAlpha(const float alpha)
 {
   m_alpha = alpha;
+}
+
+void FaceRenderer::setLuxelGrid(const mdl::LuxelGrid& luxelGrid)
+{
+  m_luxelGrid = luxelGrid;
 }
 
 void FaceRenderer::render(RenderBatch& renderBatch)
@@ -170,6 +184,41 @@ void FaceRenderer::render(RenderContext& context)
     shader.set("ShowFog", showFog);
     shader.set("Alpha", m_alpha);
     shader.set("EnableMasked", false);
+
+    // the context decides whether to show the grid, this renderer which one
+    const auto showLuxelGrid = context.luxelGrid().has_value();
+    shader.set("ShowLuxelGrid", showLuxelGrid);
+    if (showLuxelGrid)
+    {
+      shader.set("LuxelSize", m_luxelGrid.size);
+      shader.set("LuxelWorldSpace", m_luxelGrid.worldSpace);
+      shader.set("LuxelGridColor", prefs.get(Preferences::LuxelGridColor).to<RgbF>());
+    }
+
+    // shade the faces with the lights of the map, if the lighting preview is enabled
+    if (const auto* dynamicLighting = context.dynamicLighting())
+    {
+      shader.set("ApplyLighting", true);
+      shader.set("LightingExposure", prefs.get(Preferences::LightmapPreviewExposure));
+      shader.set("LightmapOnly", prefs.get(Preferences::LightmapOnly));
+      setDynamicLightingUniforms(shader, *dynamicLighting);
+    }
+    else
+    {
+      shader.set("ApplyLighting", false);
+    }
+
+    // sky faces show the sky of the map instead of their material
+    const auto* skyTexture = context.skyTexture();
+    shader.set("Sky", 2);
+    shader.set("ApplySky", false);
+    if (skyTexture)
+    {
+      gl.activeTexture(GL_TEXTURE0 + 2);
+      skyTexture->activate(gl);
+      gl.activeTexture(GL_TEXTURE0);
+    }
+
     shader.set("ShowSoftMapBounds", !context.softMapBounds().is_empty());
     shader.set("SoftMapBoundsMin", context.softMapBounds().min);
     shader.set("SoftMapBoundsMax", context.softMapBounds().max);
@@ -188,6 +237,20 @@ void FaceRenderer::render(RenderContext& context)
     {
       gl.depthMask(GL_FALSE);
     }
+
+    // The lit faces of a compiled map are drawn over the editor geometry, which would
+    // cover the tint that marks a face as selected. Rather than draw the face again on
+    // top, which would replace its baked lighting with an unlit copy that doesn't quite
+    // line up with it, the tint is multiplied into what is already on screen.
+    const auto tintOverlay = m_tint && context.showLightingPreview();
+    shader.set("TintOnly", tintOverlay);
+    if (tintOverlay)
+    {
+      gl::glSetEdgeOffset(gl, 2.0);
+      gl.depthMask(GL_FALSE);
+      gl.blendFunc(GL_DST_COLOR, GL_ZERO);
+    }
+
     for (const auto& [material, brushIndexHolderPtr] : *m_indexArrayMap)
     {
       if (brushIndexHolderPtr->hasValidIndices())
@@ -197,6 +260,11 @@ void FaceRenderer::render(RenderContext& context)
 
         // set any per-material uniforms
         shader.set("EnableMasked", enableMasked);
+        // a face can have no material at all, which is never the sky
+        shader.set(
+          "ApplySky",
+          skyTexture != nullptr && material != nullptr
+            && mdl::isSkyMaterial(material->name()));
 
         func.before(gl, material);
         brushIndexHolderPtr->setup(gl);
@@ -209,6 +277,22 @@ void FaceRenderer::render(RenderContext& context)
     {
       gl.depthMask(GL_TRUE);
     }
+
+    if (tintOverlay)
+    {
+      shader.set("TintOnly", false);
+      gl.blendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(GL_TRUE);
+      gl::glResetEdgeOffset(gl);
+    }
+
+    if (skyTexture)
+    {
+      gl.activeTexture(GL_TEXTURE0 + 2);
+      skyTexture->deactivate(gl);
+      gl.activeTexture(GL_TEXTURE0);
+    }
+
     m_vertexArray->cleanup(gl, shader.program());
   }
 }

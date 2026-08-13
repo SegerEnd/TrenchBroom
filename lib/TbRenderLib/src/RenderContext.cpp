@@ -110,6 +110,16 @@ void RenderContext::setShowFaces(const bool showFaces)
   m_showFaces = showFaces;
 }
 
+bool RenderContext::showOpaqueFaces() const
+{
+  return showFaces() && !showLightingPreview();
+}
+
+bool RenderContext::showTransparentFaces() const
+{
+  return showFaces();
+}
+
 bool RenderContext::showEdges() const
 {
   return m_renderMode == RenderMode::Render2D || m_showEdges;
@@ -198,6 +208,46 @@ bool RenderContext::showFog() const
 void RenderContext::setShowFog(const bool showFog)
 {
   m_showFog = showFog;
+}
+
+const DynamicLighting* RenderContext::dynamicLighting() const
+{
+  return m_dynamicLighting;
+}
+
+void RenderContext::setDynamicLighting(const DynamicLighting* dynamicLighting)
+{
+  m_dynamicLighting = dynamicLighting;
+}
+
+const gl::CubeTexture* RenderContext::skyTexture() const
+{
+  return m_skyTexture;
+}
+
+void RenderContext::setSkyTexture(const gl::CubeTexture* skyTexture)
+{
+  m_skyTexture = skyTexture;
+}
+
+bool RenderContext::showLightingPreview() const
+{
+  return m_showLightingPreview;
+}
+
+void RenderContext::setShowLightingPreview(const bool showLightingPreview)
+{
+  m_showLightingPreview = showLightingPreview;
+}
+
+const std::optional<mdl::LuxelGrid>& RenderContext::luxelGrid() const
+{
+  return m_luxelGrid;
+}
+
+void RenderContext::setLuxelGrid(const std::optional<mdl::LuxelGrid>& luxelGrid)
+{
+  m_luxelGrid = luxelGrid;
 }
 
 bool RenderContext::showGrid() const

@@ -49,6 +49,12 @@ public:
     const QStyleOptionViewItem& option,
     const QModelIndex& index) const override;
   void setEditorData(QWidget* editor, const QModelIndex& index) const override;
+  /** Opens a color dialog when the swatch of a color property is clicked. */
+  bool editorEvent(
+    QEvent* event,
+    QAbstractItemModel* model,
+    const QStyleOptionViewItem& option,
+    const QModelIndex& index) override;
 
 private:
   void setupCompletions(QLineEdit* lineEdit, const QModelIndex& index) const;

@@ -23,6 +23,7 @@
 #include "base/Macros.h"
 #include "gl/MiniGl.h"
 #include "mdl/BrushGeometry.h"
+#include "mdl/LuxelGrid.h"
 #include "render/AllocationTracker.h"
 #include "render/EdgeRenderer.h"
 #include "render/FaceRenderer.h"
@@ -140,10 +141,13 @@ public:
 private:
   std::unique_ptr<Filter> m_filter;
 
+  struct FaceBatch;
+
   struct BrushInfo
   {
     AllocationTracker::Block* vertexHolderKey;
     AllocationTracker::Block* edgeIndicesKey;
+    FaceBatch* faceBatch = nullptr;
     std::vector<std::pair<const gl::Material*, AllocationTracker::Block*>>
       opaqueFaceIndicesKeys;
     std::vector<std::pair<const gl::Material*, AllocationTracker::Block*>>
@@ -169,11 +173,25 @@ private:
 
   using MaterialToBrushIndicesMap =
     std::unordered_map<const gl::Material*, std::shared_ptr<BrushIndexArray>>;
-  std::shared_ptr<MaterialToBrushIndicesMap> m_transparentFaces;
-  std::shared_ptr<MaterialToBrushIndicesMap> m_opaqueFaces;
 
-  FaceRenderer m_opaqueFaceRenderer;
-  FaceRenderer m_transparentFaceRenderer;
+  /**
+   * The faces which the light compiler samples on one and the same luxel grid. Faces are
+   * batched by grid so that it can stay a shader uniform, since it varies within a
+   * material but not within a batch.
+   */
+  struct FaceBatch
+  {
+    mdl::LuxelGrid luxelGrid;
+    std::shared_ptr<MaterialToBrushIndicesMap> opaqueFaces =
+      std::make_shared<MaterialToBrushIndicesMap>();
+    std::shared_ptr<MaterialToBrushIndicesMap> transparentFaces =
+      std::make_shared<MaterialToBrushIndicesMap>();
+    FaceRenderer opaqueRenderer;
+    FaceRenderer transparentRenderer;
+  };
+
+  std::vector<std::unique_ptr<FaceBatch>> m_faceBatches;
+
   IndexedEdgeRenderer m_edgeRenderer;
 
   Color m_faceColor;
@@ -214,9 +232,9 @@ public:
    * Until a brush is invalidated, we don't re-evaluate the Filter, and don't check the
    * Brush object for modification.
    *
-   * Additionally, calling `invalidate()` guarantees the m_brushInfo, m_transparentFaces,
-   * and m_opaqueFaces maps will be empty, so the BrushRenderer will not have any
-   * lingering Material* pointers.
+   * Additionally, calling `invalidate()` guarantees the m_brushInfo map and the face maps
+   * of every batch will be empty, so the BrushRenderer will not have any lingering
+   * Material* pointers.
    */
   void invalidate();
   void invalidateMaterials(const std::vector<const gl::Material*>& materials);
@@ -311,6 +329,8 @@ private:
   bool shouldDrawFaceInTransparentPass(
     const mdl::BrushNode& brushNode, const mdl::BrushFace& face) const;
   void validateBrush(const mdl::BrushNode& brushNode);
+  /** The batch holding the faces sampled on the given luxel grid, adding it if new. */
+  FaceBatch& faceBatchFor(const mdl::LuxelGrid& luxelGrid);
 
 public:
   /**

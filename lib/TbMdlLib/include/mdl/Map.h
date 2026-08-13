@@ -244,6 +244,8 @@ public: // misc
   gl::MaterialManager& materialManager();
   const gl::MaterialManager& materialManager() const;
 
+  const GameFileSystem& fileSystem() const;
+
   TagManager& tagManager();
   const TagManager& tagManager() const;
 

@@ -30,6 +30,11 @@
 #include <string>
 #include <vector>
 
+namespace tb::gl
+{
+class Material;
+} // namespace tb::gl
+
 namespace tb::mdl
 {
 class ConstTagVisitor;
@@ -289,6 +294,22 @@ public:
   virtual bool matches(const Taggable& taggable) const = 0;
 
   /**
+   * Indicates whether this tag matcher matches every face which uses the given material.
+   *
+   * Used where there is nothing to tag but a material, e.g. by the lighting preview,
+   * which shows the faces of a compiled map rather than the faces of the editor.
+   */
+  virtual bool matchesMaterial(const gl::Material* material) const;
+
+  /**
+   * Indicates whether this tag matcher matches every brush of an entity with the given
+   * classname.
+   *
+   * Used where there is nothing to tag but a classname, e.g. by the lighting preview.
+   */
+  virtual bool matchesClassname(const std::string& classname) const;
+
+  /**
    * Modifies the current selection so that this tag matcher would match it.
    *
    * @param callback a callback mechanism to query  user input
@@ -366,6 +387,19 @@ public:
    * @return true if this smart tag matches the given taggable and false otherwise
    */
   bool matches(const Taggable& taggable) const;
+
+  /**
+   * Indicates whether this smart tag applies to every face which uses the given material.
+   *
+   * @param material the material to match against, which may be null
+   */
+  bool matchesMaterial(const gl::Material* material) const;
+
+  /**
+   * Indicates whether this smart tag applies to every brush of an entity with the given
+   * classname.
+   */
+  bool matchesClassname(const std::string& classname) const;
 
   /**
    * Updates the given tag depending on whether or not the matcher matches against it.

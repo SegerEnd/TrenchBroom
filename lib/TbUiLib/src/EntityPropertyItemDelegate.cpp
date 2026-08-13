@@ -19,11 +19,15 @@
 
 #include "ui/EntityPropertyItemDelegate.h"
 
+#include <QApplication>
+#include <QColorDialog>
 #include <QCompleter>
 #include <QDebug>
 #include <QEvent>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QSortFilterProxyModel>
+#include <QStyle>
 #include <QTimer>
 
 #include "ui/EntityPropertyModel.h"
@@ -103,6 +107,43 @@ void EntityPropertyItemDelegate::setupCompletions(
       m_table->finishEditing(lineEdit);
     }
   });
+}
+
+bool EntityPropertyItemDelegate::editorEvent(
+  QEvent* event,
+  QAbstractItemModel* model,
+  const QStyleOptionViewItem& option,
+  const QModelIndex& index)
+{
+  if (event->type() == QEvent::MouseButtonRelease)
+  {
+    auto* sourceModel = qobject_cast<EntityPropertyModel*>(m_proxyModel->sourceModel());
+    const auto sourceIndex = m_proxyModel->mapToSource(index);
+
+    if (const auto color =
+          sourceModel ? sourceModel->propertyColor(sourceIndex) : std::nullopt)
+    {
+      auto styleOption = option;
+      initStyleOption(&styleOption, index);
+
+      const auto* style =
+        styleOption.widget ? styleOption.widget->style() : QApplication::style();
+      const auto swatch = style->subElementRect(
+        QStyle::SE_ItemViewItemDecoration, &styleOption, styleOption.widget);
+
+      if (swatch.contains(static_cast<QMouseEvent*>(event)->pos()))
+      {
+        const auto picked = QColorDialog::getColor(*color, m_table, tr("Select Color"));
+        if (picked.isValid())
+        {
+          sourceModel->setPropertyColor(sourceIndex, picked);
+        }
+        return true;
+      }
+    }
+  }
+
+  return QStyledItemDelegate::editorEvent(event, model, option, index);
 }
 
 QStringList EntityPropertyItemDelegate::getCompletions(const QModelIndex& index) const

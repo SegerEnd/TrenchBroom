@@ -75,6 +75,8 @@ class CompilationDialog;
 class Console;
 class InfoPanel;
 class Inspector;
+class LightingPreviewSession;
+class LightingPreviewWatcher;
 enum class InspectorPage;
 class MapDocument;
 class MapViewBase;
@@ -114,6 +116,9 @@ private:
 
   QPointer<CompilationDialog> m_compilationDialog;
   QPointer<ObjExportDialog> m_objExportDialog;
+
+  std::unique_ptr<LightingPreviewSession> m_lightingPreviewSession;
+  std::unique_ptr<LightingPreviewWatcher> m_lightingPreviewWatcher;
 
   std::optional<std::string> m_lastCompilationProfileName;
 
@@ -204,6 +209,7 @@ private: // notification handlers
 
   void pointFileDidChange();
   void portalFileDidChange();
+  void lightingPreviewDidChange();
 
 private: // menu event handlers
   void bindEvents();
@@ -232,6 +238,14 @@ public:
   void unloadPortalFile();
   bool canReloadPortalFile() const;
   bool canUnloadPointFile() const;
+
+  void loadLightingPreview();
+  void reloadLightingPreview();
+  void unloadLightingPreview();
+  bool canReloadLightingPreview() const;
+  bool canUnloadLightingPreview() const;
+
+  void toggleAutoBakeLighting();
 
   void reloadMaterialCollections();
   void reloadEntityDefinitions();

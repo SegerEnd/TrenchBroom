@@ -20,6 +20,7 @@
 #pragma once
 
 #include "base/Color.h"
+#include "mdl/LuxelGrid.h"
 #include "render/Renderable.h"
 
 #include <memory>
@@ -52,6 +53,7 @@ private:
   bool m_tint = false;
   Color m_tintColor;
   float m_alpha = 1.0;
+  mdl::LuxelGrid m_luxelGrid;
 
 public:
   FaceRenderer();
@@ -64,6 +66,9 @@ public:
   void setTint(bool tint);
   void setTintColor(const Color& color);
   void setAlpha(float alpha);
+
+  /** Sets the layout on which the light compiler samples the faces of this renderer. */
+  void setLuxelGrid(const mdl::LuxelGrid& luxelGrid);
 
   void render(RenderBatch& renderBatch);
 

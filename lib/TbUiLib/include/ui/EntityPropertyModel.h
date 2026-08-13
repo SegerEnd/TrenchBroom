@@ -20,6 +20,9 @@
 #pragma once
 
 #include <QAbstractTableModel>
+#include <QColor>
+
+#include <optional>
 
 #include "kd/reflection_decl.h"
 
@@ -188,6 +191,12 @@ private: // helpers
     const std::string& newValue,
     const std::vector<mdl::EntityNodeBase*>& nodes);
   bool setProtectedProperty(size_t rowIndex, bool newValue);
+
+public: // color properties
+  /** The color of the property at the given index, if it holds one. */
+  std::optional<QColor> propertyColor(const QModelIndex& index) const;
+  /** Writes the color back in the notation the property is written in. */
+  bool setPropertyColor(const QModelIndex& index, const QColor& color);
 
 public: // EntityPropertyGrid helpers
   std::string propertyKey(int row) const;

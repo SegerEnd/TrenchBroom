@@ -20,6 +20,7 @@
 #pragma once
 
 #include "base/NotifierConnection.h"
+#include "mdl/LightSources.h"
 #include "ui/ActionContext.h"
 #include "ui/CameraLinkHelper.h"
 #include "ui/MapDocumentActionCache.h"
@@ -28,6 +29,7 @@
 #include "ui/ToolBoxConnector.h"
 
 #include <filesystem>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -40,8 +42,9 @@ namespace tb
 {
 namespace gl
 {
+class CubeTexture;
 class Camera;
-}
+} // namespace gl
 
 namespace mdl
 {
@@ -60,6 +63,7 @@ struct SelectionChange;
 namespace render
 {
 class Compass;
+class LightmapPreviewRenderer;
 class MapRenderer;
 class PrimitiveRenderer;
 class RenderBatch;
@@ -97,6 +101,15 @@ protected:
 private:
   std::unique_ptr<render::Compass> m_compass;
   std::unique_ptr<render::PrimitiveRenderer> m_portalFileRenderer;
+  std::unique_ptr<render::LightmapPreviewRenderer> m_lightingPreviewRenderer;
+  bool m_lightingPreviewRendererInvalid = false;
+
+  /** The lights of the map, collected lazily while live lighting is enabled. */
+  std::optional<mdl::LightSources> m_lightSources;
+
+  /** The sky of the map, loaded lazily, and the name it was loaded from. */
+  std::unique_ptr<gl::CubeTexture> m_skyTexture;
+  std::string m_skyName;
 
   /**
    * Tracks whether this map view has most recently gotten the focus. This is tracked and
@@ -159,6 +172,7 @@ private:
   void gridDidChange();
   void pointFileDidChange();
   void portalFileDidChange();
+  void lightingPreviewDidChange();
   void preferenceDidChange(const std::filesystem::path& path);
 
 private: // shortcut setup
@@ -349,6 +363,12 @@ private: // implement RenderView interface
     render::RenderContext& renderContext, render::RenderBatch& renderBatch);
   void invalidatePortalFileRenderer();
   void validatePortalFileRenderer(render::RenderContext& renderContext);
+
+  void renderLightingPreview(
+    render::RenderContext& renderContext, render::RenderBatch& renderBatch);
+  void invalidateLightingPreviewRenderer();
+  void invalidateLightSources();
+  void updateSkyTexture(gl::Gl& gl);
 
   void renderCompass(render::RenderBatch& renderBatch);
   void renderFPS(render::RenderContext& renderContext, render::RenderBatch& renderBatch);

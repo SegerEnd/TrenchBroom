@@ -57,13 +57,29 @@ inline const ShaderConfig EntityModelShader = ShaderConfig{
 inline const ShaderConfig FaceShader = ShaderConfig{
   "Face",
   {"Face.vertsh"},
-  {"GridCommon.fragsh", "Grid.fragsh", "MapBounds.fragsh", "Face.fragsh"},
+  {"GridCommon.fragsh",
+   "Grid.fragsh",
+   "MapBounds.fragsh",
+   "LightingCommon.fragsh",
+   "Lighting.fragsh",
+   "Face.fragsh"},
+};
+
+inline const ShaderConfig LightmapFaceShader = ShaderConfig{
+  "Lightmap Face",
+  {"LightmapFace.vertsh"},
+  {"GridCommon.fragsh", "Grid.fragsh", "LightingCommon.fragsh", "LightmapFace.fragsh"},
 };
 
 inline const ShaderConfig PatchShader = ShaderConfig{
   "Patch",
   {"Face.vertsh"},
-  {"GridCommon.fragsh", "Grid.fragsh", "MapBounds.fragsh", "Face.fragsh"},
+  {"GridCommon.fragsh",
+   "Grid.fragsh",
+   "MapBounds.fragsh",
+   "LightingCommon.fragsh",
+   "Lighting.fragsh",
+   "Face.fragsh"},
 };
 
 inline const ShaderConfig EdgeShader = ShaderConfig{

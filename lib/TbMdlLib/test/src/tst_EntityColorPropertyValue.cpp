@@ -26,6 +26,86 @@
 namespace tb::mdl
 {
 
+TEST_CASE("parseEntityColorPropertyValue without a declared range")
+{
+  using Bytes = std::optional<std::tuple<int, int, int>>;
+  const auto toBytes = [](const std::string& value) -> Bytes {
+    return parseEntityColorPropertyValue(value) | kdl::transform([](const auto& parsed) {
+             const auto rgb = parsed.color.to<RgbB>();
+             return Bytes{std::tuple{
+               int(rgb.get<ColorChannel::r>()),
+               int(rgb.get<ColorChannel::g>()),
+               int(rgb.get<ColorChannel::b>())}};
+           })
+           | kdl::value_or(std::nullopt);
+  };
+
+  // An entity definition declares one range, and maps are written in whichever the
+  // compilers accept, which is either. Read by the declared range alone, "255 240 220"
+  // declared as 0..1 fails, and "1 0.94 0.86" declared as 0..255 comes out near black.
+  SECTION("a color written in bytes")
+  {
+    CHECK(toBytes("255 240 220") == std::tuple{255, 240, 220});
+  }
+
+  SECTION("a color written as factors")
+  {
+    CHECK(toBytes("1 0.94 0.86") == std::tuple{255, 239, 219});
+  }
+
+  SECTION("the components a game keeps after the color are preserved")
+  {
+    CHECK(
+      parseEntityColorPropertyValue("255 240 220 0.5")
+      == Result<EntityColorPropertyValue>{
+        EntityColorPropertyValue{RgbB{255, 240, 220}, {0.5f}}});
+  }
+
+  SECTION("a value which is not a color")
+  {
+    CHECK(parseEntityColorPropertyValue("red").is_error());
+  }
+}
+
+TEST_CASE("isColorProperty")
+{
+  const auto entityDefinition = EntityDefinition{
+    "some_entity",
+    Color{},
+    "",
+    {
+      PropertyDefinition{"tint", PropertyValueTypes::Color<RgbB>{}, "", ""},
+      PropertyDefinition{"light", PropertyValueTypes::String{}, "", ""},
+    }};
+
+  SECTION("a property typed as a color in the entity definition")
+  {
+    CHECK(isColorProperty(&entityDefinition, "tint"));
+    CHECK_FALSE(isColorProperty(&entityDefinition, "light"));
+  }
+
+  SECTION("a property named like a color, which many games don't type")
+  {
+    CHECK(isColorProperty(&entityDefinition, "color"));
+    CHECK(isColorProperty(&entityDefinition, "_color"));
+    CHECK(isColorProperty(&entityDefinition, "_sunlight_color"));
+    CHECK(isColorProperty(&entityDefinition, "_colour"));
+    CHECK(isColorProperty(&entityDefinition, "_sun2_color2"));
+  }
+
+  SECTION("a property which is neither")
+  {
+    CHECK_FALSE(isColorProperty(&entityDefinition, "origin"));
+    CHECK_FALSE(isColorProperty(&entityDefinition, "classname"));
+  }
+
+  SECTION("an entity with no definition is judged by the name alone")
+  {
+    CHECK(isColorProperty(nullptr, "_color"));
+    CHECK_FALSE(isColorProperty(nullptr, "origin"));
+  }
+}
+
 TEST_CASE("EntityColorPropertyValue")
 {
   SECTION("parseEntityColorPropertyValue")

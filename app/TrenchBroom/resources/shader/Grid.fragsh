@@ -83,10 +83,12 @@ float gridFloor(float size)
 }
 
 /*
- * Computes the grid for the current fragment with the given parameters.
+ * Computes the grid for the current fragment on a plane, from coordinates which already
+ * lie in that plane. Callers which have 3D coordinates should use grid() instead, which
+ * projects them and then calls this.
  *
- * @param coords the coordinates of the fragment in world space (same units as gridSize)
- * @param normal the normal vector of the fragment
+ * @param baseCoords the coordinates of the fragment within the plane it is drawn on (same
+ * units as gridSize)
  * @param gridSize the actual size of the grid (e.g. 16, 32, 64, etc.)
  * @param minGridSize the minimal grid size to render (to fade out smaller grids to
  * prevent moire etc.)
@@ -94,8 +96,8 @@ float gridFloor(float size)
  *
  * @return opacity of the grid line to draw on this fragment, in [0..1]
  */
-float grid(
-  vec3 coords, vec3 normal, float gridSize, float minGridSize, float lineWidthFactor)
+float gridAtCoords(
+  vec2 baseCoords, float gridSize, float minGridSize, float lineWidthFactor)
 {
   float lineWidth =
     (gridSize < 1.0 ? (1.0 / 32.0) : (gridSize < 4.0 ? 0.25 : 0.5)) * lineWidthFactor;
@@ -117,7 +119,27 @@ float grid(
   float gridRatio = 1.0 / baseGridSize;
   float gridRatio2 = 1.0 / nextGridSize;
 
-  vec2 baseCoords; // coordinates used for overlay creation
+  return gridLinesSoft(baseCoords, gridRatio, gridRatio2, lineWidth, gridBlend);
+}
+
+/*
+ * Computes the grid for the current fragment with the given parameters.
+ *
+ * @param coords the coordinates of the fragment in world space (same units as gridSize)
+ * @param normal the normal vector of the fragment
+ * @param gridSize the actual size of the grid (e.g. 16, 32, 64, etc.)
+ * @param minGridSize the minimal grid size to render (to fade out smaller grids to
+ * prevent moire etc.)
+ * @param lineWidthFactor a factor for the line width of the grid
+ *
+ * @return opacity of the grid line to draw on this fragment, in [0..1]
+ */
+float grid(
+  vec3 coords, vec3 normal, float gridSize, float minGridSize, float lineWidthFactor)
+{
+  // drop the axis the face lies across, which leaves its two other coordinates to draw
+  // the grid with
+  vec2 baseCoords;
 
   if (abs(normal.x) > abs(normal.y))
   {
@@ -139,5 +161,5 @@ float grid(
     baseCoords = coords.xy;
   }
 
-  return gridLinesSoft(baseCoords, gridRatio, gridRatio2, lineWidth, gridBlend);
+  return gridAtCoords(baseCoords, gridSize, minGridSize, lineWidthFactor);
 }

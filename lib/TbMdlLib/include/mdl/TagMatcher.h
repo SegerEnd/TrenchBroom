@@ -55,7 +55,7 @@ public:
   void appendToStream(std::ostream& str) const override;
 
 private:
-  virtual bool matchesMaterial(const gl::Material* material) const = 0;
+  bool matchesMaterial(const gl::Material* material) const override = 0;
 };
 
 class MaterialNameTagMatcher : public MaterialTagMatcher
@@ -158,7 +158,7 @@ public:
   void appendToStream(std::ostream& str) const override;
 
 private:
-  bool matchesClassname(const std::string& classname) const;
+  bool matchesClassname(const std::string& classname) const override;
 };
 
 } // namespace mdl
