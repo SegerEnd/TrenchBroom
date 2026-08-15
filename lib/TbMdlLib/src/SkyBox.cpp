@@ -27,7 +27,7 @@
 #include "gl/TextureBuffer.h"
 #include "mdl/Entity.h"
 #include "mdl/EntityNodeBase.h"
-#include "mdl/LoadFreeImageTexture.h"
+#include "mdl/LoadImageTexture.h"
 #include "mdl/Map.h"
 #include "mdl/WorldNode.h"
 
@@ -162,7 +162,7 @@ Result<gl::Texture> loadSkySide(
       {
         auto result = fs.openFile(path) | kdl::and_then([](const auto& file) {
                         auto reader = file->reader();
-                        return loadFreeImageTexture(reader);
+                        return loadImageTexture(reader);
                       });
         if (result.is_success())
         {
