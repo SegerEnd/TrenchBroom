@@ -35,8 +35,8 @@
 
 #include "kd/contracts.h"
 #include "kd/path_utils.h"
-#include "kd/set_adapter.h"
-#include "kd/vector_utils.h"
+#include "kd/ranges/join_with_view.h"
+#include "kd/ranges/to.h"
 
 namespace tb::ui
 {
@@ -83,13 +83,13 @@ QVariant KeyboardShortcutModel::headerData(
     switch (section)
     {
     case 0:
-      return QString{"Shortcut"};
-    case 1:
-      return QString{"Alternative"};
-    case 2:
-      return QString{"Context"};
-    case 3:
       return QString{"Description"};
+    case 1:
+      return QString{"Context"};
+    case 2:
+      return QString{"Shortcut"};
+    case 3:
+      return QString{"Alternative"};
     }
   }
   return QVariant{};
@@ -110,26 +110,45 @@ QVariant KeyboardShortcutModel::data(const QModelIndex& index, const int role) c
     const auto& keyboardShortcuts =
       prefs.getPendingValue(actionInfo.keyboardShortcutPreference());
 
+    const auto s = std::filesystem::path{"a/b"};
+    const std::string blah =
+      s | std::views::transform([](const auto& e) { return e.string(); })
+      | kdl::views::join_with(std::string{" > "}) | kdl::ranges::to<std::string>();
+
     switch (index.column())
     {
     case 0:
+      return QString::fromStdString(
+        actionInfo.displayPath()
+        | std::views::transform([](const auto& e) { return e.string(); })
+        | kdl::views::join_with(std::string{" » "}) | kdl::ranges::to<std::string>());
+    case 1:
+      return QString::fromStdString(actionContextName(actionInfo.actionContext()));
+    case 2:
       return QVariant::fromValue(
         !keyboardShortcuts.empty() ? toQKeySequence(keyboardShortcuts[0])
                                    : QKeySequence{});
-    case 1:
+    case 3:
       return QVariant::fromValue(
         keyboardShortcuts.size() > 1 ? toQKeySequence(keyboardShortcuts[1])
                                      : QKeySequence{});
-    case 2:
-      return QString::fromStdString(actionContextName(actionInfo.actionContext()));
-    case 3:
-      return QString::fromStdString(actionInfo.displayPath().generic_string());
     }
   }
 
   if (role == Qt::ForegroundRole && hasConflicts(index))
   {
     return QBrush{Qt::red};
+  }
+
+  if (role == ConflictRole)
+  {
+    // Encode the row's original position into the sort value so that resorting a single
+    // row (e.g. when a conflict is resolved) reinserts it at the correct position instead
+    // of just at the end of its group: QSortFilterProxyModel's incremental resort finds
+    // the new position via binary search against the current proxy order, which only
+    // lands on the correct spot if lessThan() defines a strict total order, i.e. no two
+    // rows compare equal.
+    return hasConflicts(index) ? index.row() : totalActionCount() + index.row();
   }
 
   return QVariant{};
@@ -156,14 +175,14 @@ bool KeyboardShortcutModel::setData(
 
   switch (index.column())
   {
-  case 0:
+  case 2:
     if (keyboardShortcuts.empty())
     {
       keyboardShortcuts.emplace_back();
     }
     keyboardShortcuts[0] = fromQKeySequence(keySequence);
     break;
-  case 1:
+  case 3:
     if (keyboardShortcuts.empty())
     {
       keyboardShortcuts.emplace_back();
@@ -195,8 +214,8 @@ Qt::ItemFlags KeyboardShortcutModel::flags(const QModelIndex& index) const
 
   switch (index.column())
   {
-  case 0:
-  case 1:
+  case 2:
+  case 3:
     return Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable;
   default:
     return Qt::ItemIsEnabled | Qt::ItemIsSelectable;
@@ -235,7 +254,7 @@ bool KeyboardShortcutModel::hasConflicts(const QModelIndex& index) const
     return false;
   }
 
-  return kdl::wrap_set(m_conflicts).count(index.row()) > 0u;
+  return m_conflicts.count(size_t(index.row())) > 0u;
 }
 
 void KeyboardShortcutModel::initializeActions()
@@ -346,10 +365,15 @@ void KeyboardShortcutModel::initializeEntityDefinitionActions()
 
 void KeyboardShortcutModel::updateConflicts()
 {
-  m_conflicts = kdl::vec_static_cast<int>(findConflicts(m_actions));
-  for (const auto& row : m_conflicts)
+  auto changedRows = std::exchange(m_conflicts, findConflicts(m_actions));
+
+  // Notify rows that either gained or lost conflict status, so the sort proxy re-queries
+  // ConflictRole for them and moves them accordingly.
+  changedRows.insert(m_conflicts.begin(), m_conflicts.end());
+
+  for (const auto& row : changedRows)
   {
-    const auto index = createIndex(row, 0);
+    const auto index = createIndex(int(row), 0);
     emit dataChanged(index, index, {Qt::DisplayRole});
   }
 }
