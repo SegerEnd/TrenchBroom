@@ -56,7 +56,7 @@ struct ShatterParameters
 {
   size_t pieceCount = 24;
   uint32_t seed = 0;
-  double pushSpeed = 100.0;
+  double pushSpeed = 200.0;
 };
 
 /**
@@ -116,6 +116,7 @@ private:
   bool doDeactivate() override;
 
   void reset();
+  void clearPieces();
   void updatePieces();
   void updatePreview();
   void setFrames(std::vector<mdl::DropFrame> frames);

@@ -33,6 +33,7 @@
 namespace tb::mdl
 {
 class Brush;
+struct UvAttributes;
 enum class MapFormat;
 
 /**
@@ -43,13 +44,15 @@ enum class MapFormat;
  * impact is given, the points gather around it, so the pieces are smaller there.
  *
  * The outside of the pieces keeps the materials of the brush, the cuts between them get
- * the given material. There are fewer pieces than requested if they would get too small.
+ * the given material and the content flags of the brush. There are fewer pieces than
+ * requested if they would get too small.
  */
 Result<std::vector<Brush>> shatterBrush(
   const Brush& brush,
   MapFormat mapFormat,
   const vm::bbox3d& worldBounds,
   const std::string& cutMaterialName,
+  const UvAttributes& cutUvAttributes,
   const std::optional<vm::vec3d>& impact,
   size_t pieceCount,
   uint32_t seed);

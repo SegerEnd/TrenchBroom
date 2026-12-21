@@ -851,12 +851,13 @@ Hit #action(Controls/Map view/Perform sweep) to fill the gap with brushes and se
 
 The shatter tool breaks the selected brushes into pieces that look like broken rock, and lets the pieces fall onto the brushes around them. To use the shatter tool, select one or more brushes and choose #menu(Menu/Edit/Tools/Shatter Tool). Click on a selected brush to place an impact. The pieces are smaller near the impact, and they fly away from it.
 
-The outside of the pieces keeps the materials of the brush, and the cuts between them get the current material. The controls above the editing views determine how the brushes break and fall:
+The outside of the pieces keeps the materials of the brush, and the cuts between them get the current material. If there is no current material, they get the material of the largest face of the brush. The controls above the editing views determine how the brushes break and fall:
 
 - **Pieces** is the number of pieces per brush. Small brushes break into fewer pieces. If you choose 1, the brushes fall without breaking, for example to let crates tumble into a pile.
 - **Seed** breaks the brushes in a different way for each value.
 - **Push** is the speed at which the pieces fly away from the impact, in units per second.
-- **Drop** lets the pieces fall. Afterwards, you can move the slider to pick any moment of the fall.
+- **Drop** lets the pieces fall. Click or drag the slider at any time to stop the playback and pick a moment of the fall.
+- **Settle** shows where the pieces end up right away, without playing the fall.
 
 The pieces collide with all visible brushes, except for those that have a transparent tag, such as triggers, clip brushes, and liquids. They don't collide with patches or with entities that have a model.
 

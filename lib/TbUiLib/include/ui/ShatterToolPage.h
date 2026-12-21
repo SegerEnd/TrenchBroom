@@ -58,6 +58,8 @@ private:
 
   void parametersChanged();
   void dropClicked();
+  void settleClicked();
+  void focusMapView();
   void framesDidChange();
   void preferenceDidChange(const std::filesystem::path& path);
 };

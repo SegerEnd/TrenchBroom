@@ -22,14 +22,18 @@
 
 #include "base/Logger.h"
 #include "base/PreferenceManager.h"
-#include "mdl/BrushFace.h" // IWYU pragma: keep
+#include "mdl/AssetManager.h"
+#include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
 #include "mdl/BrushShatter.h"
 #include "mdl/EditorContext.h"
+#include "mdl/GameConfig.h"
+#include "mdl/GameInfo.h"
 #include "mdl/Map.h"
 #include "mdl/Map_Groups.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/MaterialManager.h"
 #include "mdl/ModelUtils.h"
 #include "mdl/NodeQueries.h"
 #include "mdl/TagAttribute.h"
@@ -218,6 +222,11 @@ bool ShatterTool::doActivate()
     m_document.documentDidChangeNotifier.connect([&]() { reset(); });
   m_notifierConnection +=
     m_document.selectionDidChangeNotifier.connect([&](const auto&) { reset(); });
+  // reloading the assets deletes the materials of the pieces
+  m_notifierConnection +=
+    m_document.assetsWillChangeNotifier.connect([&]() { clearPieces(); });
+  m_notifierConnection +=
+    m_document.assetsDidChangeNotifier.connect([&]() { updatePieces(); });
 
   reset();
   return true;
@@ -226,8 +235,7 @@ bool ShatterTool::doActivate()
 bool ShatterTool::doDeactivate()
 {
   m_notifierConnection.disconnect();
-  m_pieces.clear();
-  setFrames({});
+  clearPieces();
   return true;
 }
 
@@ -239,18 +247,31 @@ void ShatterTool::reset()
   }
 }
 
+void ShatterTool::clearPieces()
+{
+  m_pieces.clear();
+  setFrames({});
+}
+
 void ShatterTool::updatePieces()
 {
   auto& map = m_document.map();
+  auto& materialManager = map.assetManager().materialManager();
+  const auto hasCurrentMaterial =
+    map.currentMaterialName() != mdl::BrushFace::NoMaterialName;
 
   m_pieces.clear();
   for (const auto* brushNode : map.selection().brushes)
   {
+    const auto& faces = brushNode->brush().faces();
+    const auto& largestFace = *std::ranges::max_element(faces, {}, &mdl::BrushFace::area);
     mdl::shatterBrush(
       brushNode->brush(),
       map.worldNode().mapFormat(),
       map.worldBounds(),
-      map.currentMaterialName(),
+      hasCurrentMaterial ? map.currentMaterialName() : largestFace.materialName(),
+      hasCurrentMaterial ? map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes
+                         : largestFace.uvAttributes(),
       m_impact,
       m_parameters.pieceCount,
       m_parameters.seed)
@@ -261,6 +282,10 @@ void ShatterTool::updatePieces()
       | kdl::transform([&](auto brushes) {
           for (auto& brush : brushes)
           {
+            for (auto& face : brush.faces())
+            {
+              face.setMaterial(materialManager.material(face.materialName()));
+            }
             m_pieces.push_back({brushNode->parent(), std::move(brush)});
           }
         });

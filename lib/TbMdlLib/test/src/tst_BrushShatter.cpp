@@ -25,6 +25,8 @@
 #include "mdl/CatchConfig.h"
 #include "mdl/CircleShape.h"
 #include "mdl/MapFormat.h"
+#include "mdl/SurfaceAttributes.h"
+#include "mdl/UvAttributes.h"
 
 #include "kd/result.h"
 
@@ -76,7 +78,15 @@ TEST_CASE("BrushShatter")
                          const std::optional<vm::vec3d>& impact,
                          const size_t pieceCount,
                          const uint32_t seed = 0) {
-    return shatterBrush(brush, Format, worldBounds, "rock", impact, pieceCount, seed);
+    return shatterBrush(
+      brush,
+      Format,
+      worldBounds,
+      "rock",
+      UvAttributes{.scale = {0.5f, 0.5f}},
+      impact,
+      pieceCount,
+      seed);
   };
 
   SECTION("shatterBrush")
@@ -132,6 +142,49 @@ TEST_CASE("BrushShatter")
           const auto isOutside = std::ranges::any_of(
             cube.faces(), [&](const auto& f) { return f.coplanarWith(face.boundary()); });
           CHECK(face.materialName() == (isOutside ? "wall" : "rock"));
+        }
+      }
+    }
+
+    SECTION("The outside keeps its UVs and the cuts get the given UV attributes")
+    {
+      const auto pieces = shatter(cube, std::nullopt, 8) | kdl::value();
+      for (const auto& piece : pieces)
+      {
+        for (const auto& face : piece.faces())
+        {
+          const auto original = std::ranges::find_if(
+            cube.faces(), [&](const auto& f) { return f.coplanarWith(face.boundary()); });
+          if (original == cube.faces().end())
+          {
+            CHECK(face.uvAttributes().scale == vm::vec2f{0.5f, 0.5f});
+          }
+          else
+          {
+            const auto point = face.center();
+            CHECK(face.uvCoords(point) == original->uvCoords(point));
+          }
+        }
+      }
+    }
+
+    SECTION("The cuts keep the contents of the brush")
+    {
+      auto brush = cube;
+      for (auto& face : brush.faces())
+      {
+        face.setSurfaceAttributes({.contents = 8, .flags = 1});
+      }
+
+      const auto pieces = shatter(brush, std::nullopt, 8) | kdl::value();
+      for (const auto& piece : pieces)
+      {
+        for (const auto& face : piece.faces())
+        {
+          CHECK(face.surfaceAttributes().contents == 8);
+          CHECK(
+            face.surfaceAttributes().flags.has_value()
+            == (face.materialName() == "wall"));
         }
       }
     }

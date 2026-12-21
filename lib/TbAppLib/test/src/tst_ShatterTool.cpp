@@ -21,12 +21,16 @@
 #include "PreferenceOverride.h"
 #include "mdl/Brush.h"
 #include "mdl/BrushBuilder.h"
+#include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
+#include "mdl/Entity.h"
+#include "mdl/EntityNode.h"
 #include "mdl/GroupNode.h"
 #include "mdl/LayerNode.h"
 #include "mdl/Map.h"
 #include "mdl/MapFixture.h"
+#include "mdl/Map_Assets.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/Tag.h"
@@ -43,6 +47,7 @@
 
 #include "vm/bbox.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -61,6 +66,8 @@ TEST_CASE("ShatterTool")
     "liquid",
     {mdl::TagAttributes::Transparency},
     std::make_unique<mdl::MaterialNameTagMatcher>("water")}};
+  fixtureConfig.gameInfo.gameConfig.faceAttribsConfig.defaultUvAttributes.scale = {
+    0.5f, 0.5f};
 
   auto fixture = MapDocumentFixture{};
   auto& document = fixture.create(std::move(fixtureConfig));
@@ -101,15 +108,41 @@ TEST_CASE("ShatterTool")
     {
       const auto groupPieces =
         PreferenceOverride{Preferences::GroupBrushesCreatedByTools, false};
+      map.setCurrentMaterialName("rock");
+      tool.setImpact(std::nullopt);
       tool.commit();
 
       CHECK(layer->childCount() == 9);
       CHECK(map.selection().brushes.size() == 8);
 
+      // the cuts have the UV scale of the game
+      const auto& faces = map.selection().brushes.front()->brush().faces();
+      const auto cut = std::ranges::find(
+        faces, map.currentMaterialName(), &mdl::BrushFace::materialName);
+      REQUIRE(cut != faces.end());
+      CHECK(cut->uvAttributes().scale == vm::vec2f{0.5f, 0.5f});
+
       map.undoCommand();
       REQUIRE(map.selection().brushes == std::vector{cube});
       CHECK(layer->childCount() == 2);
       CHECK(cube->brush() == originalBrush);
+    }
+
+    SECTION("without a current material, the cuts look like the largest face")
+    {
+      const auto groupPieces =
+        PreferenceOverride{Preferences::GroupBrushesCreatedByTools, false};
+      REQUIRE(map.currentMaterialName() == mdl::BrushFace::NoMaterialName);
+      tool.commit();
+
+      for (const auto* brushNode : map.selection().brushes)
+      {
+        for (const auto& face : brushNode->brush().faces())
+        {
+          CHECK(face.materialName() == "material");
+          CHECK(face.uvAttributes().scale == vm::vec2f{1.0f, 1.0f});
+        }
+      }
     }
 
     SECTION("commit groups the pieces")
@@ -120,6 +153,23 @@ TEST_CASE("ShatterTool")
 
       REQUIRE(map.selection().groups.size() == 1);
       CHECK(map.selection().groups.front()->childCount() == 8);
+    }
+
+    SECTION("commit keeps the pieces in the entity of the brush")
+    {
+      const auto groupPieces =
+        PreferenceOverride{Preferences::GroupBrushesCreatedByTools, true};
+      auto* entity = addNode(
+        map,
+        parentForNodes(map),
+        std::make_unique<mdl::EntityNode>(mdl::Entity{{{"classname", "func_detail"}}}));
+      reparentNodes(map, {{entity, {cube}}});
+      selectNodes(map, {cube});
+      tool.commit();
+
+      CHECK(entity->childCount() == 8);
+      CHECK(map.selection().brushes.size() == 8);
+      CHECK(map.selection().groups.empty());
     }
 
     SECTION("commit keeps the pieces where they are in the current frame")
@@ -163,6 +213,18 @@ TEST_CASE("ShatterTool")
       tool.commit();
 
       CHECK(map.selectionBounds()->min.z() < 1.0);
+    }
+
+    SECTION("reloading the assets restores the pieces")
+    {
+      tool.setImpact(vm::vec3d{32, 0, 96});
+      tool.drop();
+      reloadAssets(map);
+      CHECK(tool.frameCount() == 0);
+      CHECK(tool.impact() == vm::vec3d{32, 0, 96});
+
+      tool.drop();
+      CHECK(tool.frameCount() > 10);
     }
 
     SECTION("cancel undoes the fall first and then removes the impact")

@@ -22,10 +22,11 @@
 
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QPushButton>
+#include <QMouseEvent>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStyle>
 #include <QTimer>
 #include <QToolButton>
 
@@ -34,6 +35,7 @@
 #include "prefs/Preferences.h"
 #include "ui/BitmapButton.h"
 #include "ui/BorderLine.h"
+#include "ui/MapViewBase.h"
 #include "ui/ShatterTool.h"
 #include "ui/ViewConstants.h"
 
@@ -41,6 +43,36 @@
 
 namespace tb::ui
 {
+namespace
+{
+
+/** Jumps to the mouse when clicked, since a handle that is moving is hard to grab. */
+class TimeSlider : public QSlider
+{
+public:
+  using QSlider::QSlider;
+
+private:
+  void mousePressEvent(QMouseEvent* event) override
+  {
+    setSliderDown(true);
+    mouseMoveEvent(event);
+  }
+
+  void mouseMoveEvent(QMouseEvent* event) override
+  {
+    const auto handleWidth = style()->pixelMetric(QStyle::PM_SliderLength, nullptr, this);
+    setValue(QStyle::sliderValueFromPosition(
+      minimum(),
+      maximum(),
+      int(event->position().x()) - handleWidth / 2,
+      width() - handleWidth));
+  }
+
+  void mouseReleaseEvent(QMouseEvent*) override { setSliderDown(false); }
+};
+
+} // namespace
 
 ShatterToolPage::ShatterToolPage(ShatterTool& tool, QWidget* parent)
   : QWidget{parent}
@@ -90,11 +122,20 @@ void ShatterToolPage::createGui()
     tr("How fast the pieces fly away from the impact, in units per second"));
   m_pushSpeed->setSingleStep(50);
 
-  auto* dropButton = new QPushButton{tr("Drop")};
+  // tool buttons leave more space for the slider than push buttons
+  auto* dropButton = new QToolButton{};
+  dropButton->setText(tr("Drop"));
   dropButton->setToolTip(tr("Let the pieces fall"));
+  dropButton->setObjectName("ShatterToolPage_DropButton");
   connect(dropButton, &QAbstractButton::clicked, this, &ShatterToolPage::dropClicked);
 
-  m_time = new QSlider{Qt::Horizontal};
+  auto* settleButton = new QToolButton{};
+  settleButton->setText(tr("Settle"));
+  settleButton->setToolTip(tr("Show where the pieces end up without playing the fall"));
+  settleButton->setObjectName("ShatterToolPage_SettleButton");
+  connect(settleButton, &QAbstractButton::clicked, this, &ShatterToolPage::settleClicked);
+
+  m_time = new TimeSlider{Qt::Horizontal};
   m_time->setToolTip(tr("Pick the moment of the fall to keep"));
   m_time->setEnabled(false);
   connect(m_time, &QSlider::valueChanged, this, [&](const int value) {
@@ -112,6 +153,8 @@ void ShatterToolPage::createGui()
     }
   });
   connect(m_time, &QSlider::sliderPressed, m_playTimer, &QTimer::stop);
+  connect(m_time, &QSlider::actionTriggered, m_playTimer, &QTimer::stop);
+  connect(m_time, &QSlider::sliderReleased, this, &ShatterToolPage::focusMapView);
 
   auto* layout = new QHBoxLayout{};
   layout->setContentsMargins(0, 0, 0, 0);
@@ -127,6 +170,7 @@ void ShatterToolPage::createGui()
   layout->addWidget(new QLabel{tr("Push")}, 0, Qt::AlignVCenter);
   layout->addWidget(m_pushSpeed, 0, Qt::AlignVCenter);
   layout->addWidget(dropButton, 0, Qt::AlignVCenter);
+  layout->addWidget(settleButton, 0, Qt::AlignVCenter);
   layout->addWidget(m_time, 1, Qt::AlignVCenter);
 
   setLayout(layout);
@@ -147,6 +191,25 @@ void ShatterToolPage::dropClicked()
   if (m_time->isEnabled())
   {
     m_playTimer->start();
+  }
+  focusMapView();
+}
+
+void ShatterToolPage::settleClicked()
+{
+  m_tool.drop();
+  m_time->setValue(m_time->maximum());
+  focusMapView();
+}
+
+void ShatterToolPage::focusMapView()
+{
+  // the keys to apply or cancel only work while a map view has the focus
+  const auto mapViews = window()->findChildren<MapViewBase*>();
+  const auto visibleView = std::ranges::find_if(mapViews, &QWidget::isVisible);
+  if (visibleView != mapViews.end())
+  {
+    (*visibleView)->setFocus();
   }
 }
 

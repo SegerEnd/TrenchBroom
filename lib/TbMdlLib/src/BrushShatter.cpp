@@ -84,6 +84,8 @@ Result<BrushFace> createCut(
   const vm::vec3d& point,
   const vm::vec3d& otherPoint,
   const std::string& materialName,
+  const UvAttributes& uvAttributes,
+  const SurfaceAttributes& surfaceAttributes,
   const MapFormat mapFormat)
 {
   constexpr auto PlanePointDistance = 64.0;
@@ -99,8 +101,8 @@ Result<BrushFace> createCut(
     center + up * PlanePointDistance,
     center + right * PlanePointDistance,
     materialName,
-    UvAttributes{},
-    SurfaceAttributes{},
+    uvAttributes,
+    surfaceAttributes,
     mapFormat);
 }
 
@@ -111,6 +113,7 @@ Result<std::vector<Brush>> shatterBrush(
   const MapFormat mapFormat,
   const vm::bbox3d& worldBounds,
   const std::string& cutMaterialName,
+  const UvAttributes& cutUvAttributes,
   const std::optional<vm::vec3d>& impact,
   const size_t pieceCount,
   const uint32_t seed)
@@ -121,11 +124,21 @@ Result<std::vector<Brush>> shatterBrush(
     return std::vector{brush};
   }
 
+  // Quake 2 compilers need every face of a brush to have the same contents
+  const auto cutSurfaceAttributes =
+    SurfaceAttributes{.contents = brush.face(0).surfaceAttributes().contents};
+
   return points | std::views::transform([&](const auto& point) {
            return points
                   | std::views::filter([&](const auto& other) { return other != point; })
                   | std::views::transform([&](const auto& other) {
-                      return createCut(point, other, cutMaterialName, mapFormat);
+                      return createCut(
+                        point,
+                        other,
+                        cutMaterialName,
+                        cutUvAttributes,
+                        cutSurfaceAttributes,
+                        mapFormat);
                     })
                   | kdl::fold | kdl::and_then([&](auto faces) {
                       faces.insert(
