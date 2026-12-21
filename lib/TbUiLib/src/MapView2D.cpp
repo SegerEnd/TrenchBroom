@@ -57,6 +57,7 @@
 #include "ui/RotateToolController.h"
 #include "ui/ScaleToolController.h"
 #include "ui/SelectionTool.h"
+#include "ui/ShatterToolController.h"
 #include "ui/ShearToolController.h"
 #include "ui/SweepToolController.h"
 #include "ui/VertexTool.h"
@@ -135,6 +136,7 @@ void MapView2D::initializeToolChain(MapViewToolBox& toolBox)
   addToolController(std::make_unique<ShearToolController2D>(toolBox.shearTool()));
   addToolController(std::make_unique<ExtrudeToolController2D>(toolBox.extrudeTool()));
   addToolController(std::make_unique<ClipToolController2D>(toolBox.clipTool()));
+  addToolController(std::make_unique<ShatterToolController>(toolBox.shatterTool()));
   addToolController(std::make_unique<VertexToolController>(toolBox.vertexTool()));
   addToolController(std::make_unique<EdgeToolController>(toolBox.edgeTool()));
   addToolController(std::make_unique<FaceToolController>(toolBox.faceTool()));

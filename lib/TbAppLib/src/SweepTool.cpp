@@ -38,6 +38,7 @@
 #include "render/RenderService.h"
 #include "ui/HandleDragTracker.h"
 #include "ui/MapDocument.h"
+#include "ui/ToolPreview.h"
 
 #include "kd/contracts.h"
 #include "kd/flat_map.h"
@@ -398,15 +399,7 @@ void SweepTool::renderDestinationGhost(
 void SweepTool::renderPreview(
   render::RenderContext& renderContext, render::RenderBatch& renderBatch) const
 {
-  m_brushRenderer->setFaceColor(pref(Preferences::FaceColor));
-  m_brushRenderer->setEdgeColor(pref(Preferences::SelectedEdgeColor));
-  m_brushRenderer->setShowEdges(true);
-  m_brushRenderer->setShowOccludedEdges(true);
-  m_brushRenderer->setOccludedEdgeColor(RgbaF{
-    pref(Preferences::SelectedEdgeColor).to<RgbF>(),
-    pref(Preferences::OccludedSelectedEdgeAlpha)});
-  m_brushRenderer->setTint(true);
-  m_brushRenderer->setTintColor(pref(Preferences::SelectedFaceColor));
+  setPreviewStyle(*m_brushRenderer);
   m_brushRenderer->render(renderContext, renderBatch);
 }
 

@@ -131,6 +131,10 @@ std::string actionContextName(const ActionContext::Type actionContext)
     {
       actionContexts.emplace_back("sweep tool");
     }
+    if (actionContext & ActionContext::ShatterTool)
+    {
+      actionContexts.emplace_back("shatter tool");
+    }
   }
 
   return kdl::str_join(actionContexts, ", ");

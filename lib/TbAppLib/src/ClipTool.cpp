@@ -37,6 +37,7 @@
 #include "render/BrushRenderer.h"
 #include "render/RenderService.h"
 #include "ui/MapDocument.h"
+#include "ui/ToolPreview.h"
 
 #include "kd/flat_map.h"
 #include "kd/optional_utils.h"
@@ -551,15 +552,7 @@ void ClipTool::render(
 void ClipTool::renderBrushes(
   render::RenderContext& renderContext, render::RenderBatch& renderBatch)
 {
-  m_remainingBrushRenderer->setFaceColor(pref(Preferences::FaceColor));
-  m_remainingBrushRenderer->setEdgeColor(pref(Preferences::SelectedEdgeColor));
-  m_remainingBrushRenderer->setShowEdges(true);
-  m_remainingBrushRenderer->setShowOccludedEdges(true);
-  m_remainingBrushRenderer->setOccludedEdgeColor(RgbaF{
-    pref(Preferences::SelectedEdgeColor).to<RgbF>(),
-    pref(Preferences::OccludedSelectedEdgeAlpha)});
-  m_remainingBrushRenderer->setTint(true);
-  m_remainingBrushRenderer->setTintColor(pref(Preferences::SelectedFaceColor));
+  setPreviewStyle(*m_remainingBrushRenderer);
   m_remainingBrushRenderer->render(renderContext, renderBatch);
 
   m_clippedBrushRenderer->setFaceColor(pref(Preferences::FaceColor));

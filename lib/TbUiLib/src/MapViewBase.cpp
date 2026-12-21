@@ -974,6 +974,7 @@ ActionContext::Type MapViewBase::actionContext() const
     : m_toolBox.controlPointToolActive() ? ActionContext::ControlPointTool
     : m_toolBox.rotateToolActive()       ? ActionContext::RotateTool
     : m_toolBox.sweepToolActive()        ? ActionContext::SweepTool
+    : m_toolBox.shatterToolActive()      ? ActionContext::ShatterTool
     : m_toolBox.scaleToolActive()        ? ActionContext::ScaleTool
     : m_toolBox.shearToolActive()        ? ActionContext::ShearTool
                                          : ActionContext::NoTool;

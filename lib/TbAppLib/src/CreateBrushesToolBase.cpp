@@ -29,6 +29,7 @@
 #include "render/BrushRenderer.h"
 #include "render/SelectionBoundsRenderer.h"
 #include "ui/MapDocument.h"
+#include "ui/ToolPreview.h"
 
 #include "kd/ranges/as_rvalue_view.h"
 #include "kd/ranges/to.h"
@@ -93,15 +94,7 @@ void CreateBrushesToolBase::render(
 
   if (!m_brushNodes.empty())
   {
-    m_brushRenderer->setFaceColor(pref(Preferences::FaceColor));
-    m_brushRenderer->setEdgeColor(pref(Preferences::SelectedEdgeColor));
-    m_brushRenderer->setShowEdges(true);
-    m_brushRenderer->setShowOccludedEdges(true);
-    m_brushRenderer->setOccludedEdgeColor(RgbaF{
-      pref(Preferences::SelectedEdgeColor).to<RgbF>(),
-      pref(Preferences::OccludedSelectedEdgeAlpha)});
-    m_brushRenderer->setTint(true);
-    m_brushRenderer->setTintColor(pref(Preferences::SelectedFaceColor));
+    setPreviewStyle(*m_brushRenderer);
     m_brushRenderer->setForceTransparent(true);
     m_brushRenderer->setTransparencyAlpha(0.7f);
 

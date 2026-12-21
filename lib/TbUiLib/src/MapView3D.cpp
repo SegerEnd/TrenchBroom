@@ -64,6 +64,7 @@
 #include "ui/ScaleToolController.h"
 #include "ui/SelectionTool.h"
 #include "ui/SetBrushFaceAttributesTool.h"
+#include "ui/ShatterToolController.h"
 #include "ui/ShearToolController.h"
 #include "ui/SweepToolController.h"
 #include "ui/VertexTool.h"
@@ -119,6 +120,7 @@ void MapView3D::initializeToolChain(MapViewToolBox& toolBox)
   addToolController(
     std::make_unique<AssembleBrushToolController3D>(toolBox.assembleBrushTool()));
   addToolController(std::make_unique<ClipToolController3D>(toolBox.clipTool()));
+  addToolController(std::make_unique<ShatterToolController>(toolBox.shatterTool()));
   addToolController(std::make_unique<VertexToolController>(toolBox.vertexTool()));
   addToolController(std::make_unique<EdgeToolController>(toolBox.edgeTool()));
   addToolController(std::make_unique<FaceToolController>(toolBox.faceTool()));

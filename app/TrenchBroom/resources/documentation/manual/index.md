@@ -343,6 +343,7 @@ Resize Tool           2D, 3D       Permanent*    Resizing brushes by dragging fa
 Move Tool             2D, 3D       Permanent*    Moving objects around
 Rotate Tool           2D, 3D       Modal         Rotating objects
 Sweep Tool            2D, 3D       Modal         Sweeping brush faces into runs of brushes
+Shatter Tool          2D, 3D       Modal         Breaking brushes into pieces and dropping them
 Scale Tool            2D, 3D       Modal         Scaling brushes
 Shear Tool            2D, 3D       Modal         Shearing brushes
 Clip Tool             2D, 3D       Modal         Clipping brushes
@@ -355,6 +356,7 @@ Tool                  Menu
 Complex Shape Tool    #menu(Menu/Edit/Tools/Brush Tool)
 Rotate Tool           #menu(Menu/Edit/Tools/Rotate Tool)
 Sweep Tool            #menu(Menu/Edit/Tools/Sweep Tool)
+Shatter Tool          #menu(Menu/Edit/Tools/Shatter Tool)
 Scale Tool            #menu(Menu/Edit/Tools/Scale Tool)
 Shear Tool            #menu(Menu/Edit/Tools/Shear Tool)
 Clip Tool             #menu(Menu/Edit/Tools/Clip Tool)
@@ -373,6 +375,7 @@ State                 Effect
 Complex Shape Tool    Discard all placed points; deactivate tool
 Clip Tool             Discard most recently placed clip point; deactivate tool
 Sweep Tool            Move the destination cap back onto the selected faces; deactivate tool
+Shatter Tool          Undo the fall; remove the impact; deactivate tool
 Vertex Tool           Discard current vertex selection; deactivate tool
 Selection Tool        Discard current selection
 
@@ -843,6 +846,23 @@ The generated brushes are shown as a preview in the viewports while you place th
 - **Reset** moves the destination cap back onto the selected faces.
 
 Hit #action(Controls/Map view/Perform sweep) to fill the gap with brushes and select them. Hitting #action(Controls/Map view/Cancel) moves the destination cap back onto the selected faces, and hitting it again deactivates the tool.
+
+### Shattering {#shattering}
+
+The shatter tool breaks the selected brushes into pieces that look like broken rock, and lets the pieces fall onto the brushes around them. To use the shatter tool, select one or more brushes and choose #menu(Menu/Edit/Tools/Shatter Tool). Click on a selected brush to place an impact. The pieces are smaller near the impact, and they fly away from it.
+
+The outside of the pieces keeps the materials of the brush, and the cuts between them get the current material. The controls above the editing views determine how the brushes break and fall:
+
+- **Pieces** is the number of pieces per brush. Small brushes break into fewer pieces. If you choose 1, the brushes fall without breaking, for example to let crates tumble into a pile.
+- **Seed** breaks the brushes in a different way for each value.
+- **Push** is the speed at which the pieces fly away from the impact, in units per second.
+- **Drop** lets the pieces fall. Afterwards, you can move the slider to pick any moment of the fall.
+
+The pieces collide with all visible brushes, except for those that have a transparent tag, such as triggers, clip brushes, and liquids. They don't collide with patches or with entities that have a model.
+
+Hit #action(Controls/Map view/Perform shatter) to replace the selected brushes with the pieces. Hitting #action(Controls/Map view/Cancel) undoes the fall, then removes the impact, and then deactivates the tool.
+
+Rubble has many small faces at odd angles. For Quake, turn the pieces into a `func_detail` entity, or else the map compiler takes much longer to compute the visibility.
 
 ### Vertex Editing {#vertex_editing}
 

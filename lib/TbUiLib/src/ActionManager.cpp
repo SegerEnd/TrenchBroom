@@ -194,6 +194,16 @@ void ActionManager::createViewActions()
     },
   });
   addAction(Action{
+    std::filesystem::path{"Controls/Map view/Perform shatter"},
+    "Perform Shatter",
+    ActionContext::AnyView | ActionContext::AnyOrNoSelection | ActionContext::ShatterTool,
+    KeySequence{"Return"},
+    [](auto& context) { context.mapWindow().toolBox().performShatter(); },
+    [](const auto& context) {
+      return context.hasDocument() && context.mapWindow().toolBox().shatterToolActive();
+    },
+  });
+  addAction(Action{
     std::filesystem::path{"Controls/Map view/Decrease sweep scale"},
     "Decrease Sweep Scale",
     ActionContext::AnyView | ActionContext::SelectionOwnedByTool
@@ -1503,6 +1513,21 @@ void ActionManager::createToolsMenu()
     std::filesystem::path{"SweepTool.svg"},
   }));
   toolsMenu.addItem(addAction(Action{
+    "Menu/Edit/Tools/Shatter Tool",
+    "Shatter Tool",
+    ActionContext::Any,
+    KeySequence{"K"},
+    [](auto& context) { context.mapWindow().toolBox().toggleShatterTool(); },
+    [](const auto& context) {
+      return context.hasDocument()
+             && context.mapWindow().toolBox().canToggleShatterTool();
+    },
+    [](const auto& context) {
+      return context.hasDocument() && context.mapWindow().toolBox().shatterToolActive();
+    },
+    std::filesystem::path{"ShatterTool.svg"},
+  }));
+  toolsMenu.addItem(addAction(Action{
     "Menu/Edit/Tools/Scale Tool",
     "Scale Tool",
     ActionContext::Any,
@@ -2107,6 +2132,7 @@ void ActionManager::createToolbar()
   m_toolBar.addItem(existingAction("Menu/Edit/Tools/Control Point Tool"));
   m_toolBar.addItem(existingAction("Menu/Edit/Tools/Rotate Tool"));
   m_toolBar.addItem(existingAction("Menu/Edit/Tools/Sweep Tool"));
+  m_toolBar.addItem(existingAction("Menu/Edit/Tools/Shatter Tool"));
   m_toolBar.addItem(existingAction("Menu/Edit/Tools/Scale Tool"));
   m_toolBar.addItem(existingAction("Menu/Edit/Tools/Shear Tool"));
   m_toolBar.addSeparator();

@@ -1,0 +1,39 @@
+# Jolt passes its instruction set options on to the targets that link to it, so turn off
+# everything that isn't available on every CPU we support.
+CPMAddPackage(
+  NAME Jolt
+  GITHUB_REPOSITORY jrouwe/JoltPhysics
+  GIT_TAG v5.7.0
+  EXCLUDE_FROM_ALL YES
+  SYSTEM YES
+  SOURCE_SUBDIR Build
+  OPTIONS
+    "JPH_BUILD_SHARED_LIBS OFF"
+    "OVERRIDE_CXX_FLAGS OFF"
+    "GENERATE_DEBUG_SYMBOLS OFF"
+    "INTERPROCEDURAL_OPTIMIZATION OFF"
+    "FLOATING_POINT_EXCEPTIONS_ENABLED OFF"
+    "CPP_EXCEPTIONS_ENABLED ON"
+    "CPP_RTTI_ENABLED ON"
+    "ENABLE_ALL_WARNINGS OFF"
+    "ENABLE_INSTALL OFF"
+    "ENABLE_OBJECT_STREAM OFF"
+    "DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF"
+    "PROFILER_IN_DEBUG_AND_RELEASE OFF"
+    "USE_STATIC_MSVC_RUNTIME_LIBRARY OFF"
+    "JPH_USE_DX12 OFF"
+    "JPH_USE_VK OFF"
+    "JPH_USE_MTL OFF"
+    "JPH_USE_CPU_COMPUTE OFF"
+    "USE_SSE4_1 OFF"
+    "USE_SSE4_2 OFF"
+    "USE_AVX OFF"
+    "USE_AVX2 OFF"
+    "USE_LZCNT OFF"
+    "USE_TZCNT OFF"
+    "USE_F16C OFF"
+    "USE_FMADD OFF"
+)
+
+suppress_dependency_warnings(Jolt)
+apply_sanitizer_options(Jolt)

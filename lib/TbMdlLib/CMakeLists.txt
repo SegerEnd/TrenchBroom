@@ -12,12 +12,14 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BezierPatch.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Brush.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushBuilder.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushDrop.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushFace.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushFaceHandle.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushFaceReader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushFaceReference.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushNode.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushRendererBrushCache.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushShatter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CircleShape.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ColorRange.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Command.cpp
@@ -223,6 +225,7 @@ target_link_libraries(TbMdlLib
     CompilerConfig
     PrecompileStdHeaders
     assimp
+    Jolt
     miniz
     tinyxml2::tinyxml2
     TbImgLib

@@ -47,6 +47,7 @@ class MoveObjectsTool;
 class ExtrudeTool;
 class RotateTool;
 class SweepTool;
+class ShatterTool;
 class ScaleTool;
 class ShearTool;
 class VertexTool;
@@ -68,6 +69,7 @@ private:
   std::unique_ptr<ExtrudeTool> m_extrudeTool;
   std::unique_ptr<RotateTool> m_rotateTool;
   std::unique_ptr<SweepTool> m_sweepTool;
+  std::unique_ptr<ShatterTool> m_shatterTool;
   std::unique_ptr<ScaleTool> m_scaleTool;
   std::unique_ptr<ShearTool> m_shearTool;
   std::unique_ptr<VertexTool> m_vertexTool;
@@ -78,6 +80,7 @@ private:
   QWidget* m_emptyToolPage = nullptr;
   QWidget* m_rotateToolPage = nullptr;
   QWidget* m_sweepToolPage = nullptr;
+  QWidget* m_shatterToolPage = nullptr;
   QWidget* m_scaleToolPage = nullptr;
   QWidget* m_controlPointToolPage = nullptr;
   QWidget* m_drawShapeToolPage = nullptr;
@@ -112,6 +115,9 @@ public: // tools
 
   const SweepTool& sweepTool() const;
   SweepTool& sweepTool();
+
+  const ShatterTool& shatterTool() const;
+  ShatterTool& shatterTool();
 
   const ScaleTool& scaleTool() const;
   ScaleTool& scaleTool();
@@ -157,6 +163,11 @@ public: // tools
   void rotateSweepCap(const vm::vec3d& axis, double angle);
   void scaleSweepCap(double distance);
   void performSweep();
+
+  bool canToggleShatterTool() const;
+  void toggleShatterTool();
+  bool shatterToolActive() const;
+  void performShatter();
 
   bool canToggleScaleTool() const;
   void toggleScaleTool();

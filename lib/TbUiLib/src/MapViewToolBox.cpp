@@ -41,6 +41,8 @@
 #include "ui/RotateToolPage.h"
 #include "ui/ScaleTool.h"
 #include "ui/ScaleToolPage.h"
+#include "ui/ShatterTool.h"
+#include "ui/ShatterToolPage.h"
 #include "ui/ShearTool.h"
 #include "ui/SweepTool.h"
 #include "ui/SweepToolPage.h"
@@ -135,6 +137,16 @@ const SweepTool& MapViewToolBox::sweepTool() const
 SweepTool& MapViewToolBox::sweepTool()
 {
   return KDL_CONST_OVERLOAD(sweepTool());
+}
+
+const ShatterTool& MapViewToolBox::shatterTool() const
+{
+  return *m_shatterTool;
+}
+
+ShatterTool& MapViewToolBox::shatterTool()
+{
+  return KDL_CONST_OVERLOAD(shatterTool());
 }
 
 const ScaleTool& MapViewToolBox::scaleTool() const
@@ -353,6 +365,33 @@ void MapViewToolBox::performSweep()
   deactivateCurrentTool();
 }
 
+bool MapViewToolBox::canToggleShatterTool() const
+{
+  const auto& map = m_document.map();
+  return shatterToolActive() || map.selection().hasOnlyBrushes();
+}
+
+void MapViewToolBox::toggleShatterTool()
+{
+  if (canToggleShatterTool())
+  {
+    toggleTool(shatterTool());
+  }
+}
+
+bool MapViewToolBox::shatterToolActive() const
+{
+  return m_shatterTool->active();
+}
+
+void MapViewToolBox::performShatter()
+{
+  contract_pre(shatterToolActive());
+
+  m_shatterTool->commit();
+  deactivateCurrentTool();
+}
+
 bool MapViewToolBox::canToggleScaleTool() const
 {
   const auto& map = m_document.map();
@@ -468,8 +507,8 @@ bool MapViewToolBox::controlPointToolActive() const
 
 bool MapViewToolBox::anyModalToolActive() const
 {
-  return rotateToolActive() || sweepToolActive() || scaleToolActive() || shearToolActive()
-         || anyNodeHandleToolActive();
+  return rotateToolActive() || sweepToolActive() || shatterToolActive()
+         || scaleToolActive() || shearToolActive() || anyNodeHandleToolActive();
 }
 
 void MapViewToolBox::moveNodeHandles(const vm::vec3d& delta)
@@ -506,6 +545,7 @@ void MapViewToolBox::createTools(QStackedLayout* toolPages)
   m_extrudeTool = std::make_unique<ExtrudeTool>(m_document);
   m_rotateTool = std::make_unique<RotateTool>(m_document);
   m_sweepTool = std::make_unique<SweepTool>(m_document);
+  m_shatterTool = std::make_unique<ShatterTool>(m_document);
   m_scaleTool = std::make_unique<ScaleTool>(m_document);
   m_shearTool = std::make_unique<ShearTool>(m_document);
   m_vertexTool = std::make_unique<VertexTool>(m_document);
@@ -517,6 +557,7 @@ void MapViewToolBox::createTools(QStackedLayout* toolPages)
     assembleBrushTool(),
     rotateTool(),
     sweepTool(),
+    shatterTool(),
     scaleTool(),
     shearTool(),
     controlPointTool(),
@@ -536,6 +577,7 @@ void MapViewToolBox::createTools(QStackedLayout* toolPages)
     assembleBrushTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
   suppressWhileActive(rotateTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
   suppressWhileActive(sweepTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
+  suppressWhileActive(shatterTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
   suppressWhileActive(scaleTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
   suppressWhileActive(shearTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
   suppressWhileActive(vertexTool(), moveObjectsTool(), extrudeTool(), drawShapeTool());
@@ -548,6 +590,7 @@ void MapViewToolBox::createTools(QStackedLayout* toolPages)
   addTool(moveObjectsTool());
   addTool(rotateTool());
   addTool(sweepTool());
+  addTool(shatterTool());
   addTool(scaleTool());
   addTool(shearTool());
   addTool(extrudeTool());
@@ -570,6 +613,9 @@ void MapViewToolBox::createTools(QStackedLayout* toolPages)
 
   m_sweepToolPage = new SweepToolPage{sweepTool(), parent};
   toolPages->addWidget(m_sweepToolPage);
+
+  m_shatterToolPage = new ShatterToolPage{shatterTool(), parent};
+  toolPages->addWidget(m_shatterToolPage);
 
   m_scaleToolPage = new ScaleToolPage{m_document, scaleTool(), parent};
   toolPages->addWidget(m_scaleToolPage);
@@ -634,6 +680,10 @@ void MapViewToolBox::updateToolPage()
   else if (sweepToolActive())
   {
     m_toolPages->setCurrentWidget(m_sweepToolPage);
+  }
+  else if (shatterToolActive())
+  {
+    m_toolPages->setCurrentWidget(m_shatterToolPage);
   }
   else if (scaleToolActive())
   {

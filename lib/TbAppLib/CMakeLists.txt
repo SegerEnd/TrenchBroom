@@ -49,6 +49,8 @@ target_sources(TbAppLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ScaleToolController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SelectionTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SetBrushFaceAttributesTool.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ShatterTool.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ShatterToolController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ShearTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ShearToolController.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SweepTool.cpp
@@ -57,6 +59,7 @@ target_sources(TbAppLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Tool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ToolChain.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ToolController.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ToolPreview.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/UvCameraTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/UvOffsetTool.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/UvOriginTool.cpp
@@ -122,6 +125,8 @@ target_sources(TbAppLib
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ScaleToolController.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SelectionTool.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SetBrushFaceAttributesTool.h
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ShatterTool.h
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ShatterToolController.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ShearTool.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ShearToolController.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/SweepTool.h
@@ -130,6 +135,7 @@ target_sources(TbAppLib
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/Tool.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ToolChain.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ToolController.h
+      ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ToolPreview.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/UvCameraTool.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/UvOffsetTool.h
       ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/UvOriginTool.h
