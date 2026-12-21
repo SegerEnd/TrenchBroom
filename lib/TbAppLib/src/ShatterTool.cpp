@@ -26,17 +26,14 @@
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
 #include "mdl/BrushShatter.h"
-#include "mdl/EditorContext.h"
 #include "mdl/GameConfig.h"
 #include "mdl/GameInfo.h"
 #include "mdl/Map.h"
+#include "mdl/Map_Drop.h"
 #include "mdl/Map_Groups.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/MaterialManager.h"
-#include "mdl/ModelUtils.h"
-#include "mdl/NodeQueries.h"
-#include "mdl/TagAttribute.h"
 #include "mdl/Transaction.h"
 #include "mdl/WorldNode.h"
 #include "prefs/Preferences.h"
@@ -58,34 +55,6 @@
 
 namespace tb::ui
 {
-namespace
-{
-
-/** Triggers, clip brushes, liquids etc. are transparent and don't stop falling pieces. */
-bool isTransparent(const mdl::BrushNode& brushNode)
-{
-  const auto hasTag = [](const auto& taggable) {
-    return taggable.hasAttribute(mdl::TagAttributes::Transparency);
-  };
-  return hasTag(brushNode) || std::ranges::all_of(brushNode.brush().faces(), hasTag);
-}
-
-// shortcut: ignores patches, add them as triangle meshes to let pieces land on terrain
-std::vector<const mdl::Brush*> collectObstacles(const mdl::Map& map)
-{
-  const auto isObstacle = [&](const mdl::BrushNode& brushNode) {
-    return !brushNode.selected() && map.editorContext().visible(brushNode)
-           && !isTransparent(brushNode);
-  };
-
-  return mdl::filterBrushNodes(
-           mdl::collectDescendants(std::vector{&map.worldNode()}, isObstacle))
-         | std::views::transform(
-           [](const auto* brushNode) { return &brushNode->brush(); })
-         | kdl::ranges::to<std::vector>();
-}
-
-} // namespace
 
 ShatterTool::ShatterTool(MapDocument& document)
   : Tool{false}
@@ -126,17 +95,24 @@ void ShatterTool::drop()
   }
 
   const auto& map = m_document.map();
-  const auto brushes = m_pieces | std::views::transform(&Piece::brush);
   const auto bounds =
-    vm::bbox3d::build(brushes | std::views::transform(&mdl::Brush::bounds));
+    vm::bbox3d::build(m_pieces | std::views::transform([](const auto& piece) {
+                        return piece.brush.bounds();
+                      }));
+  const auto origin = m_impact.value_or(bounds->center());
 
-  setFrames(mdl::dropBrushes(
-    brushes | std::views::transform([](const auto& brush) { return &brush; })
-      | kdl::ranges::to<std::vector>(),
-    collectObstacles(map),
-    map.worldBounds(),
-    m_impact.value_or(bounds->center()),
-    m_parameters.pushSpeed));
+  const auto objects =
+    m_pieces | std::views::transform([&](const auto& piece) {
+      const auto offset = piece.brush.bounds().center() - origin;
+      const auto direction = vm::is_zero(offset, vm::Cd::almost_zero())
+                               ? vm::vec3d{0, 0, 0}
+                               : vm::normalize(offset);
+      return mdl::DropObject{
+        {piece.brush.vertexPositions()}, true, direction * m_parameters.pushSpeed};
+    })
+    | kdl::ranges::to<std::vector>();
+
+  setFrames(mdl::dropObjects(objects, mdl::collectDropObstacles(map), map.worldBounds()));
 }
 
 size_t ShatterTool::frameCount() const

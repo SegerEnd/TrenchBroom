@@ -94,7 +94,7 @@ private:
   vm::bbox3f m_bounds;
   size_t m_skinOffset = 0;
 
-  // For hit testing
+  // For hit testing and for physics
   std::vector<vm::vec3f> m_tris;
   using TriNum = size_t;
   using SpacialTree = octree<float, TriNum>;
@@ -149,6 +149,11 @@ public:
    * not intersect this frame
    */
   std::optional<float> intersect(const vm::ray3f& ray) const;
+
+  /**
+   * Returns the corners of the triangles of this frame, three for each triangle.
+   */
+  const std::vector<vm::vec3f>& triangles() const;
 
   /**
    * Adds the given primitives to the spacial tree for this frame.

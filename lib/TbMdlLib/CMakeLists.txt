@@ -12,7 +12,6 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BezierPatch.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Brush.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushBuilder.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushDrop.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushFace.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushFaceHandle.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BrushFaceReader.cpp
@@ -114,6 +113,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Assets.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Brushes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_CopyPaste.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Drop.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Entities.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Geometry.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Map_Groups.cpp
@@ -151,6 +151,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/NodeWriter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/NonIntegerVerticesValidator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Object.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ObjectDrop.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ObjSerializer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Octree.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Palette.cpp

@@ -18,19 +18,15 @@
  */
 
 
-#include "mdl/BrushDrop.h"
-
-#include "mdl/Brush.h"
+#include "mdl/ObjectDrop.h"
 
 #include "kd/ranges/to.h"
-#include "kd/ranges/zip_transform_view.h"
-#include "kd/ranges/zip_view.h"
 
 #include "vm/mat_ext.h"
 #include "vm/quat.h"
 
-#include <algorithm>
 #include <mutex>
+#include <ranges>
 
 // Jolt requires this header to come first
 #include <Jolt/Jolt.h>
@@ -43,7 +39,9 @@
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 
@@ -60,6 +58,12 @@ constexpr auto UnitsPerMeter = 32.0;
 
 // How far bodies may overlap or keep apart, in meters
 constexpr auto Tolerance = 0.0005f;
+
+constexpr auto Friction = 0.7f;
+
+// In kilograms per cubic meter, and in kilograms
+constexpr auto Density = 1000.0f;
+constexpr auto MinimumMass = 0.001f;
 
 constexpr auto StaticLayer = JPH::ObjectLayer{0};
 constexpr auto MovingLayer = JPH::ObjectLayer{1};
@@ -86,14 +90,12 @@ void initializeJolt()
   });
 }
 
-/** The shape of the brush, relative to the center of its bounds. */
-JPH::ShapeRefC createShape(const Brush& brush)
+JPH::ShapeRefC createPart(const std::vector<vm::vec3d>& corners, const vm::vec3d& center)
 {
-  const auto center = brush.bounds().center();
   auto points = JPH::Array<JPH::Vec3>{};
-  for (const auto& position : brush.vertexPositions())
+  for (const auto& corner : corners)
   {
-    points.push_back(toJolt(position - center));
+    points.push_back(toJolt(corner - center));
   }
 
   // Jolt rejects slivers, so treat them like a tiny ball
@@ -101,28 +103,85 @@ JPH::ShapeRefC createShape(const Brush& brush)
   return hull.IsValid() ? hull.Get() : new JPH::SphereShape{1.0f / float(UnitsPerMeter)};
 }
 
-JPH::BodyCreationSettings createBody(const Brush& brush, const bool moving)
+/** A thin surface that stops objects from both sides. */
+JPH::ShapeRefC createSurface(const std::vector<vm::vec3d>& triangles)
+{
+  auto joltTriangles = JPH::TriangleList{};
+  for (size_t i = 0; i + 2 < triangles.size(); i += 3)
+  {
+    const auto a = toJolt(triangles[i]);
+    const auto b = toJolt(triangles[i + 1]);
+    const auto c = toJolt(triangles[i + 2]);
+    joltTriangles.emplace_back(a, b, c);
+    joltTriangles.emplace_back(a, c, b);
+  }
+
+  const auto surface = JPH::MeshShapeSettings{joltTriangles}.Create();
+  return surface.IsValid() ? surface.Get() : nullptr;
+}
+
+JPH::BodyCreationSettings createObstacle(
+  const JPH::Shape* shape, const vm::vec3d& position = vm::vec3d{0, 0, 0})
 {
   auto body = JPH::BodyCreationSettings{
-    createShape(brush),
-    toJolt(brush.bounds().center()),
+    shape,
+    toJolt(position),
     JPH::Quat::sIdentity(),
-    moving ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static,
-    moving ? MovingLayer : StaticLayer};
-  body.mFriction = 0.7f;
-  body.mRestitution = 0.05f;
+    JPH::EMotionType::Static,
+    StaticLayer};
+  body.mFriction = Friction;
+  return body;
+}
+
+vm::bbox3d objectBounds(const DropObject& object)
+{
+  return *vm::bbox3d::build(object.parts | std::views::join);
+}
+
+JPH::BodyCreationSettings createObject(const DropObject& object)
+{
+  const auto center = objectBounds(object).center();
+  auto shape = JPH::StaticCompoundShapeSettings{};
+  for (const auto& part : object.parts)
+  {
+    shape.AddShape(
+      JPH::Vec3::sZero(), JPH::Quat::sIdentity(), createPart(part, center).GetPtr());
+  }
+
+  auto body = JPH::BodyCreationSettings{
+    shape.Create().Get(),
+    toJolt(center),
+    JPH::Quat::sIdentity(),
+    JPH::EMotionType::Dynamic,
+    MovingLayer};
+  body.mFriction = Friction;
   body.mMotionQuality = JPH::EMotionQuality::LinearCast; // don't fall through thin floors
+  if (!object.canRotate)
+  {
+    body.mAllowedDOFs = JPH::EAllowedDOFs::TranslationX | JPH::EAllowedDOFs::TranslationY
+                        | JPH::EAllowedDOFs::TranslationZ;
+  }
+  body.mLinearVelocity = toJolt(object.velocity);
+
+  if (body.GetMassProperties().mMass < MinimumMass)
+  {
+    // flat objects have no volume, so weigh them as if they were one unit thick
+    body.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+    body.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(
+      JPH::Vec3::sMax(
+        body.GetShape()->GetLocalBounds().GetSize(),
+        JPH::Vec3::sReplicate(1.0f / float(UnitsPerMeter))),
+      Density);
+  }
   return body;
 }
 
 } // namespace
 
-std::vector<DropFrame> dropBrushes(
-  const std::vector<const Brush*>& brushes,
-  const std::vector<const Brush*>& obstacles,
-  const vm::bbox3d& worldBounds,
-  const vm::vec3d& pushOrigin,
-  const double pushSpeed)
+std::vector<DropFrame> dropObjects(
+  const std::vector<DropObject>& objects,
+  const DropObstacles& obstacles,
+  const vm::bbox3d& worldBounds)
 {
   initializeJolt();
 
@@ -135,10 +194,10 @@ std::vector<DropFrame> dropBrushes(
   const auto layerFilter = JPH::ObjectVsBroadPhaseLayerFilterTable{
     broadPhaseLayers, LayerCount, layerPairs, LayerCount};
 
-  const auto maxContacts = JPH::uint(1024 + brushes.size() * 64);
+  const auto maxContacts = JPH::uint(1024 + objects.size() * 64);
   auto system = JPH::PhysicsSystem{};
   system.Init(
-    JPH::uint(brushes.size() + obstacles.size()),
+    JPH::uint(objects.size() + obstacles.parts.size() + 1),
     0,
     maxContacts,
     maxContacts,
@@ -154,63 +213,59 @@ std::vector<DropFrame> dropBrushes(
   system.SetPhysicsSettings(settings);
 
   auto& bodies = system.GetBodyInterface();
-  for (const auto* obstacle : obstacles)
+  for (const auto& part : obstacles.parts)
   {
-    bodies.CreateAndAddBody(createBody(*obstacle, false), JPH::EActivation::DontActivate);
+    const auto center = vm::bbox3d::build(part)->center();
+    bodies.CreateAndAddBody(
+      createObstacle(createPart(part, center), center), JPH::EActivation::DontActivate);
+  }
+  if (const auto surface = createSurface(obstacles.triangles))
+  {
+    bodies.CreateAndAddBody(createObstacle(surface), JPH::EActivation::DontActivate);
   }
 
   auto bodyIds = std::vector<JPH::BodyID>{};
-  for (const auto* brush : brushes)
+  for (const auto& object : objects)
   {
-    auto body = createBody(*brush, true);
-    const auto offset = brush->bounds().center() - pushOrigin;
-    body.mLinearVelocity = toJolt(
-      vm::is_zero(offset, vm::Cd::almost_zero()) ? vm::vec3d{0, 0, 0}
-                                                 : vm::normalize(offset) * pushSpeed);
-    bodyIds.push_back(bodies.CreateAndAddBody(body, JPH::EActivation::Activate));
+    bodyIds.push_back(
+      bodies.CreateAndAddBody(createObject(object), JPH::EActivation::Activate));
   }
   system.OptimizeBroadPhase();
 
-  const auto currentFrame = [&]() {
-    return kdl::views::zip_transform(
-             [&](const auto* brush, const auto& bodyId) {
-               auto position = JPH::RVec3{};
-               auto rotation = JPH::Quat{};
-               bodies.GetPositionAndRotation(bodyId, position, rotation);
-               return vm::translation_matrix(fromJolt(position))
-                      * vm::rotation_matrix(vm::quatd{
-                        rotation.GetW(),
-                        {rotation.GetX(), rotation.GetY(), rotation.GetZ()}})
-                      * vm::translation_matrix(-brush->bounds().center());
-             },
-             brushes,
-             bodyIds)
-           | kdl::ranges::to<std::vector>();
-  };
+  const auto bounds =
+    objects | std::views::transform(objectBounds) | kdl::ranges::to<std::vector>();
 
-  const auto isInWorld = [&](const auto& frame) {
-    return std::ranges::all_of(
-      kdl::views::zip(brushes, frame), [&](const auto& brushAndTransform) {
-        const auto& [brush, transform] = brushAndTransform;
-        return worldBounds.contains(brush->bounds().transform(transform));
-      });
+  const auto currentTransform = [&](const size_t i) {
+    auto position = JPH::RVec3{};
+    auto rotation = JPH::Quat{};
+    bodies.GetPositionAndRotation(bodyIds[i], position, rotation);
+    return vm::translation_matrix(fromJolt(position))
+           * vm::rotation_matrix(vm::quatd{
+             rotation.GetW(), {rotation.GetX(), rotation.GetY(), rotation.GetZ()}})
+           * vm::translation_matrix(-bounds[i].center());
   };
 
   auto allocator = JPH::TempAllocatorMalloc{};
   auto jobs = JPH::JobSystemThreadPool{JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers};
 
   auto frames = std::vector<DropFrame>{};
-  frames.emplace_back(brushes.size(), vm::mat4x4d::identity());
+  frames.emplace_back(objects.size(), vm::mat4x4d::identity());
   while (frames.size() < MaxFrames
          && system.GetNumActiveBodies(JPH::EBodyType::RigidBody) > 0)
   {
     system.Update(1.0f / float(DropFramesPerSecond), 2, &allocator, &jobs);
-    auto frame = currentFrame();
-    if (!isInWorld(frame))
+
+    auto& frame = frames.emplace_back();
+    for (size_t i = 0; i < objects.size(); ++i)
     {
-      break;
+      const auto transform = currentTransform(i);
+      const auto isInWorld = worldBounds.contains(bounds[i].transform(transform));
+      if (!isInWorld && bodies.IsAdded(bodyIds[i]))
+      {
+        bodies.RemoveBody(bodyIds[i]);
+      }
+      frame.push_back(isInWorld ? transform : vm::mat4x4d::identity());
     }
-    frames.push_back(std::move(frame));
   }
   return frames;
 }

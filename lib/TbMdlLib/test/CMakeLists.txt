@@ -11,7 +11,6 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BezierPatch.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Brush.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BrushBuilder.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BrushDrop.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BrushFace.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BrushNode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BrushShatter.cpp
@@ -73,6 +72,7 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map_Brushes.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map_Commands.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map_CopyPaste.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map_Drop.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map_Entities.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map_EntityLinks.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map_Geometry.cpp
@@ -103,6 +103,7 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_NodeQueries.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_NodeReader.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_NodeWriter.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ObjectDrop.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ObjSerializer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Octree.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Palette.cpp

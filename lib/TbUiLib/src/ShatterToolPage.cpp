@@ -31,7 +31,7 @@
 #include <QToolButton>
 
 #include "base/PreferenceManager.h"
-#include "mdl/BrushDrop.h"
+#include "mdl/ObjectDrop.h"
 #include "prefs/Preferences.h"
 #include "ui/BitmapButton.h"
 #include "ui/BorderLine.h"

@@ -23,7 +23,7 @@
 #include "base/Notifier.h"
 #include "base/NotifierConnection.h"
 #include "mdl/Brush.h"
-#include "mdl/BrushDrop.h"
+#include "mdl/ObjectDrop.h"
 #include "ui/Tool.h"
 
 #include "vm/vec.h"

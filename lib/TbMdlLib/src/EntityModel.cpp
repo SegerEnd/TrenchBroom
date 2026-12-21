@@ -136,6 +136,11 @@ std::optional<float> EntityModelFrame::intersect(const vm::ray3f& ray) const
   return closestDistance;
 }
 
+const std::vector<vm::vec3f>& EntityModelFrame::triangles() const
+{
+  return m_tris;
+}
+
 void EntityModelFrame::addToSpacialTree(
   const std::vector<EntityModelVertex>& vertices,
   const gl::PrimType primType,

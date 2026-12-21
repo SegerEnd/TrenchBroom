@@ -859,7 +859,7 @@ The outside of the pieces keeps the materials of the brush, and the cuts between
 - **Drop** lets the pieces fall. Click or drag the slider at any time to stop the playback and pick a moment of the fall.
 - **Settle** shows where the pieces end up right away, without playing the fall.
 
-The pieces collide with all visible brushes, except for those that have a transparent tag, such as triggers, clip brushes, and liquids. They don't collide with patches or with entities that have a model.
+The pieces collide with everything that is visible, except for brushes that have a transparent tag, such as triggers, clip brushes, and liquids.
 
 Hit #action(Controls/Map view/Perform shatter) to replace the selected brushes with the pieces. Hitting #action(Controls/Map view/Cancel) undoes the fall, then removes the impact, and then deactivates the tool.
 
