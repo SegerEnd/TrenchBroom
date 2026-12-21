@@ -39,11 +39,6 @@ CubeTexture::CubeTexture(
 
 CubeTexture::~CubeTexture() = default;
 
-size_t CubeTexture::size() const
-{
-  return m_size;
-}
-
 bool CubeTexture::isReady() const
 {
   return m_textureId != 0;

@@ -25,9 +25,11 @@
 #include "vm/scalar.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <cstddef>
+#include <functional>
 #include <utility>
+#include <vector>
 
 namespace tb::render
 {
@@ -83,43 +85,27 @@ float coneCosine(const float angle)
 DynamicLighting packDynamicLighting(
   const mdl::LightSources& lightSources, const vm::vec3f& viewPosition)
 {
-  // only a limited number of lights fit into the shader, so keep the ones which
-  // contribute the most light where the camera is, in one pass and without copying them
-  auto brightest =
-    std::array<std::pair<float, const mdl::PointLight*>, MaxDynamicLights>{};
-  auto lightCount = size_t(0);
-
+  auto lights = std::vector<std::pair<float, const mdl::PointLight*>>{};
+  lights.reserve(lightSources.pointLights.size());
   for (const auto& light : lightSources.pointLights)
   {
-    const auto value =
-      lightValueAtDistance(light, vm::length(light.position - viewPosition));
-
-    if (lightCount == MaxDynamicLights)
-    {
-      if (value <= brightest[lightCount - 1].first)
-      {
-        continue;
-      }
-      brightest[lightCount - 1] = {value, &light};
-    }
-    else
-    {
-      brightest[lightCount++] = {value, &light};
-    }
-
-    for (auto i = lightCount - 1; i > 0 && brightest[i].first > brightest[i - 1].first;
-         --i)
-    {
-      std::swap(brightest[i], brightest[i - 1]);
-    }
+    lights.emplace_back(
+      lightValueAtDistance(light, vm::length(light.position - viewPosition)), &light);
   }
+
+  const auto lightCount = std::min(lights.size(), MaxDynamicLights);
+  std::ranges::partial_sort(
+    lights,
+    lights.begin() + std::ptrdiff_t(lightCount),
+    std::greater{},
+    &std::pair<float, const mdl::PointLight*>::first);
 
   auto result = DynamicLighting{};
   result.lightCount = int(lightCount);
 
   for (size_t i = 0; i < lightCount; ++i)
   {
-    const auto& light = *brightest[i].second;
+    const auto& light = *lights[i].second;
 
     result.position[i] = vm::vec4f{light.position, light.brightness};
     result.color[i] = vm::vec4f{light.color, light.wait};
@@ -133,9 +119,8 @@ DynamicLighting packDynamicLighting(
   }
 
   // the shader shades with a single sun, so use the brightest one
-  if (const auto sun = std::ranges::max_element(
-        lightSources.suns,
-        [](const auto& lhs, const auto& rhs) { return lhs.brightness < rhs.brightness; });
+  if (const auto sun =
+        std::ranges::max_element(lightSources.suns, {}, &mdl::SunLight::brightness);
       sun != lightSources.suns.end())
   {
     result.sun = vm::vec4f{sun->direction, sun->brightness};
@@ -143,9 +128,9 @@ DynamicLighting packDynamicLighting(
   }
 
   result.skyUpper =
-    vm::vec4f{lightSources.sky.upperColor, lightSources.sky.upperBrightness};
+    vm::vec4f{lightSources.skyUpper.color, lightSources.skyUpper.brightness};
   result.skyLower =
-    vm::vec4f{lightSources.sky.lowerColor, lightSources.sky.lowerBrightness};
+    vm::vec4f{lightSources.skyLower.color, lightSources.skyLower.brightness};
   result.minLight =
     vm::vec4f{lightSources.minLight.color, lightSources.minLight.brightness};
   result.rangeScale = lightSources.rangeScale;

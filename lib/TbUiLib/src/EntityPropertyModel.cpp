@@ -828,16 +828,14 @@ QVariant EntityPropertyModel::data(const QModelIndex& index, const int role) con
 
 std::optional<QColor> EntityPropertyModel::propertyColor(const QModelIndex& index) const
 {
-  if (!index.isValid() || index.row() < 0 || index.row() >= int(m_rows.size()))
+  if (!checkIndex(index, CheckIndexOption::IndexIsValid))
   {
     return std::nullopt;
   }
 
   const auto& row = m_rows.at(size_t(index.row()));
   const auto& nodes = m_document.map().selection().allEntities();
-  if (
-    nodes.empty() || !row.valueMutable
-    || row.valueState == ValueState::MultipleValues)
+  if (nodes.empty() || !row.valueMutable || row.valueState == ValueState::MultipleValues)
   {
     return std::nullopt;
   }
@@ -861,7 +859,7 @@ std::optional<QColor> EntityPropertyModel::propertyColor(const QModelIndex& inde
 
 bool EntityPropertyModel::setPropertyColor(const QModelIndex& index, const QColor& color)
 {
-  if (!index.isValid() || index.row() < 0 || index.row() >= int(m_rows.size()))
+  if (!checkIndex(index, CheckIndexOption::IndexIsValid))
   {
     return false;
   }
@@ -876,15 +874,13 @@ bool EntityPropertyModel::setPropertyColor(const QModelIndex& index, const QColo
   const auto* definition = nodes.front()->entity().definition();
 
   // the components a game keeps after the color, such as a brightness, are carried over
-  return mdl::parseEntityColorPropertyValue(row.value)
-         | kdl::and_then([&](auto parsed) {
-             parsed.color = Rgb{RgbB{
-               uint8_t(color.red()), uint8_t(color.green()), uint8_t(color.blue())}};
-             return mdl::entityColorPropertyToString(definition, row.key, parsed);
-           })
+  return mdl::parseEntityColorPropertyValue(row.value) | kdl::and_then([&](auto parsed) {
+           parsed.color = Rgb{
+             RgbB{uint8_t(color.red()), uint8_t(color.green()), uint8_t(color.blue())}};
+           return mdl::entityColorPropertyToString(definition, row.key, parsed);
+         })
          | kdl::transform([&](const auto& value) {
-             return setData(
-               index, QString::fromStdString(value), Qt::EditRole);
+             return setData(index, QString::fromStdString(value), Qt::EditRole);
            })
          | kdl::value_or(false);
 }

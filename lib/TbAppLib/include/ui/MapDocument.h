@@ -88,20 +88,14 @@ struct PortalFile
   std::filesystem::path path;
 };
 
-/** Where the lighting which the lighting preview shows was baked. */
-enum class LightingPreviewSource
-{
-  /** A compiled map which was loaded from disk. */
-  File,
-  /** A bake which the editor ran for itself while the map was edited. */
-  Bake,
-};
-
 struct LightingPreviewFile
 {
   mdl::LightmapPreview preview;
   std::filesystem::path path;
-  LightingPreviewSource source;
+  /** Whether the editor baked the preview itself, rather than loading it from a file. */
+  bool baked = false;
+  /** Whether the map has changed since, so that the preview shows outdated geometry. */
+  bool stale = false;
 };
 
 class MapDocument
@@ -175,7 +169,6 @@ private:
   std::optional<PointFile> m_pointFile;
   std::optional<PortalFile> m_portalFile;
   std::optional<LightingPreviewFile> m_lightingPreviewFile;
-  bool m_lightingPreviewStale = false;
 
   std::unique_ptr<render::MapRenderer> m_mapRenderer;
 
@@ -256,30 +249,14 @@ public: // portal file management
   void unloadPortalFile();
 
 public: // lighting preview management
-  const mdl::LightmapPreview* lightmapPreview() const;
-  /** The compiled map that the lighting preview is loaded from, if any. */
-  std::filesystem::path lightingPreviewPath() const;
-  /** Where the lighting shown by the lighting preview came from, if one is shown. */
-  std::optional<LightingPreviewSource> lightingPreviewSource() const;
+  const LightingPreviewFile* lightingPreview() const;
   void loadLightingPreview(std::filesystem::path path);
-  /** Shows lighting which was baked by the lighting preview session. */
-  void setLightingPreview(mdl::LightmapPreview preview, std::filesystem::path path);
-  bool isLightingPreviewLoaded() const;
-  /**
-   * Indicates whether the map was changed after the lighting preview was baked, so that
-   * the preview shows geometry which has moved or is gone.
-   */
-  bool isLightingPreviewStale() const;
+  void setLightingPreview(LightingPreviewFile lightingPreviewFile);
   void setLightingPreviewStale();
+  bool isLightingPreviewLoaded() const;
   bool canReloadLightingPreview() const;
   void reloadLightingPreview();
   void unloadLightingPreview();
-
-private:
-  void showLightingPreview(
-    mdl::LightmapPreview preview,
-    std::filesystem::path path,
-    LightingPreviewSource source);
 
 private: // observers
   void connectObservers();

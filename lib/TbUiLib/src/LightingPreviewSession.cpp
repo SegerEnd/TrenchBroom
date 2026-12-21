@@ -204,8 +204,7 @@ LightingPreviewSession::LightingPreviewSession(MapDocument& document, QObject* p
   connect(m_timer, &QTimer::timeout, this, [&]() { startBake(); });
 
   connectObservers();
-
-  setEnabled(pref(Preferences::AutoBakeLighting));
+  updateEnabled();
 }
 
 LightingPreviewSession::~LightingPreviewSession()
@@ -213,13 +212,9 @@ LightingPreviewSession::~LightingPreviewSession()
   cancelBake();
 }
 
-bool LightingPreviewSession::enabled() const
+void LightingPreviewSession::updateEnabled()
 {
-  return m_enabled;
-}
-
-void LightingPreviewSession::setEnabled(const bool enabled)
-{
+  const auto enabled = pref(Preferences::AutoBakeLighting);
   if (enabled == m_enabled)
   {
     return;
@@ -229,7 +224,7 @@ void LightingPreviewSession::setEnabled(const bool enabled)
 
   if (m_enabled)
   {
-    bakeNow();
+    startBake();
   }
   else
   {
@@ -241,12 +236,6 @@ void LightingPreviewSession::setEnabled(const bool enabled)
       m_document.unloadLightingPreview();
     }
   }
-}
-
-void LightingPreviewSession::bakeNow()
-{
-  m_timer->stop();
-  startBake();
 }
 
 void LightingPreviewSession::connectObservers()
@@ -265,26 +254,16 @@ void LightingPreviewSession::connectObservers()
 
 void LightingPreviewSession::preferenceDidChange(const std::filesystem::path&)
 {
-  setEnabled(pref(Preferences::AutoBakeLighting));
+  updateEnabled();
 }
 
 void LightingPreviewSession::mapDidChange(const std::vector<mdl::Node*>&)
 {
   if (m_enabled)
   {
-    // the baked lighting now shows geometry which has moved or is gone, and another bake
-    // is about to replace it
+    // hide the lighting of geometry which has moved or is gone until the next bake, and
+    // don't spend any time on baking a map which no longer exists
     m_document.setLightingPreviewStale();
-  }
-  scheduleBake();
-}
-
-void LightingPreviewSession::scheduleBake()
-{
-  if (m_enabled)
-  {
-    // whatever is baking now is baking a map that no longer exists, and it takes cpu away
-    // from the editor while it finishes
     cancelBake();
     m_timer->start(pref(Preferences::LightingPreviewDelay));
   }
@@ -292,19 +271,8 @@ void LightingPreviewSession::scheduleBake()
 
 void LightingPreviewSession::startBake()
 {
-  if (!m_enabled)
-  {
-    return;
-  }
+  contract_pre(m_process == nullptr);
 
-  if (m_process)
-  {
-    // let the running bake finish, then bake again with the current state of the map
-    m_bakePending = true;
-    return;
-  }
-
-  m_bakePending = false;
   m_bakeStarted = std::chrono::steady_clock::now();
 
   const auto tools = deriveLightingPreviewTools(m_document.map());
@@ -421,16 +389,10 @@ void LightingPreviewSession::processFinished(const int exitCode)
       pathFromQString(program).filename().string()
       + " failed: " + output.trimmed().right(500).toStdString());
   }
-
-  if (m_bakePending)
-  {
-    startBake();
-  }
 }
 
 void LightingPreviewSession::cancelBake()
 {
-  m_bakePending = false;
   m_processSucceeded = {};
 
   if (auto* process = std::exchange(m_process, nullptr))
@@ -445,7 +407,7 @@ void LightingPreviewSession::showBakedLighting(const std::filesystem::path& bspP
 {
   mdl::loadLightmapPreview(bspPath) | kdl::transform([&](auto preview) {
     m_lastError.clear();
-    m_document.setLightingPreview(std::move(preview), bspPath);
+    m_document.setLightingPreview({std::move(preview), bspPath, true});
 
     // a bake which takes this long is worth knowing about, since it is how long the
     // lighting of a change lags behind it

@@ -115,11 +115,6 @@ bool RenderContext::showOpaqueFaces() const
   return showFaces() && !showLightingPreview();
 }
 
-bool RenderContext::showTransparentFaces() const
-{
-  return showFaces();
-}
-
 bool RenderContext::showEdges() const
 {
   return m_renderMode == RenderMode::Render2D || m_showEdges;
@@ -210,12 +205,12 @@ void RenderContext::setShowFog(const bool showFog)
   m_showFog = showFog;
 }
 
-const DynamicLighting* RenderContext::dynamicLighting() const
+const std::optional<DynamicLighting>& RenderContext::dynamicLighting() const
 {
   return m_dynamicLighting;
 }
 
-void RenderContext::setDynamicLighting(const DynamicLighting* dynamicLighting)
+void RenderContext::setDynamicLighting(const DynamicLighting& dynamicLighting)
 {
   m_dynamicLighting = dynamicLighting;
 }
@@ -245,7 +240,7 @@ const std::optional<mdl::LuxelGrid>& RenderContext::luxelGrid() const
   return m_luxelGrid;
 }
 
-void RenderContext::setLuxelGrid(const std::optional<mdl::LuxelGrid>& luxelGrid)
+void RenderContext::setLuxelGrid(const mdl::LuxelGrid& luxelGrid)
 {
   m_luxelGrid = luxelGrid;
 }

@@ -466,6 +466,9 @@ void PatchRenderer::renderMesh(
   shader.set("AlphaFuncCompare", size_t{0});
   shader.set("AlphaFuncThreshold", 0.5f);
 
+  // the faces share this shader, and the last one drawn may have shown the sky
+  shader.set("ApplySky", false);
+
   // patches are sampled on the layout of the world, not on one a brush entity asks for
   const auto& luxelGrid = context.luxelGrid();
   shader.set("ShowLuxelGrid", luxelGrid.has_value());

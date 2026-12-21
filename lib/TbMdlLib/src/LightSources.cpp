@@ -19,18 +19,15 @@
 
 #include "mdl/LightSources.h"
 
-#include "mdl/BrushNode.h"
 #include "mdl/Entity.h"
-#include "mdl/EntityNode.h"
 #include "mdl/EntityNodeBase.h"
-#include "mdl/GroupNode.h"
-#include "mdl/LayerNode.h"
+#include "mdl/EntityProperties.h"
 #include "mdl/Map.h"
-#include "mdl/PatchNode.h"
+#include "mdl/MapFormat.h"
 #include "mdl/WorldNode.h"
 
-#include "kd/overload.h"
 #include "kd/string_compare.h"
+#include "kd/string_format.h"
 #include "kd/string_utils.h"
 
 #include "vm/scalar.h"
@@ -47,53 +44,36 @@ namespace tb::mdl
 namespace
 {
 
-std::vector<const EntityNodeBase*> collectEntityNodes(const WorldNode& worldNode)
+void collectEntities(const Node& node, std::vector<const Entity*>& entities)
 {
-  auto result = std::vector<const EntityNodeBase*>{};
-
-  worldNode.accept(kdl::overload(
-    [&](auto&& thisLambda, const WorldNode& node) {
-      result.push_back(&node);
-      node.visitChildren(thisLambda);
-    },
-    [](auto&& thisLambda, const LayerNode& node) { node.visitChildren(thisLambda); },
-    [](auto&& thisLambda, const GroupNode& node) { node.visitChildren(thisLambda); },
-    [&](auto&& thisLambda, const EntityNode& node) {
-      result.push_back(&node);
-      node.visitChildren(thisLambda);
-    },
-    [](const BrushNode&) {},
-    [](const PatchNode&) {}));
-
-  return result;
+  if (const auto* entityNode = dynamic_cast<const EntityNodeBase*>(&node))
+  {
+    entities.push_back(&entityNode->entity());
+  }
+  for (const auto* child : node.children())
+  {
+    collectEntities(*child, entities);
+  }
 }
 
 /**
- * The compilers strip the leading underscores off a key before they look up the setting it
- * names, so "_color" and "color" name the same setting to them and a map may be written
- * with either spelling.
+ * The compilers strip the leading underscores off a key before they look up the setting
+ * it names, so "_color" and "color" name the same setting to them and a map may be
+ * written with either spelling.
  *
  * @see setting_container::find_setting in ericw-tools
  */
 const std::string* findProperty(const Entity& entity, const std::string& key)
 {
-  if (const auto* value = entity.property(key))
+  const auto base = kdl::str_trim(key, "_");
+  for (const auto& spelling : {key, base, "_" + base})
   {
-    return value;
+    if (const auto* value = entity.property(spelling))
+    {
+      return value;
+    }
   }
-
-  const auto baseOffset = key.find_first_not_of('_');
-  if (baseOffset == std::string::npos)
-  {
-    return nullptr;
-  }
-
-  const auto base = key.substr(baseOffset);
-  if (const auto* value = entity.property(base))
-  {
-    return value;
-  }
-  return entity.property("_" + base);
+  return nullptr;
 }
 
 std::optional<float> floatProperty(const Entity& entity, const std::string& key)
@@ -153,15 +133,14 @@ vm::vec3f directionFromMangle(const vm::vec3f& mangle)
 }
 
 std::unordered_map<std::string, vm::vec3f> collectTargetPositions(
-  const std::vector<const EntityNodeBase*>& entityNodes)
+  const std::vector<const Entity*>& entities)
 {
   auto result = std::unordered_map<std::string, vm::vec3f>{};
-  for (const auto* entityNode : entityNodes)
+  for (const auto* entity : entities)
   {
-    const auto& entity = entityNode->entity();
-    if (const auto* targetname = entity.property("targetname"))
+    if (const auto* targetname = entity->property(EntityPropertyKeys::Targetname))
     {
-      result.emplace(*targetname, vm::vec3f{entity.origin()});
+      result.emplace(*targetname, vm::vec3f{entity->origin()});
     }
   }
   return result;
@@ -300,35 +279,28 @@ void addPointLight(
 }
 
 void addSkyLight(
-  LightSources& lightSources,
+  AmbientLight& skyLight,
   const Entity& entity,
   const std::string& colorKey,
-  const float brightness,
-  const bool upperHemisphere)
+  const float brightness)
 {
-  const auto color =
+  skyLight.brightness += brightness;
+  skyLight.color =
     colorProperty(entity, colorKey)
       .value_or(colorProperty(entity, "_color").value_or(vm::vec3f{1, 1, 1}));
-
-  if (upperHemisphere)
-  {
-    lightSources.sky.upperBrightness += brightness;
-    lightSources.sky.upperColor = color;
-  }
-  else
-  {
-    lightSources.sky.lowerBrightness += brightness;
-    lightSources.sky.lowerColor = color;
-  }
 }
 
 void addWorldspawnLights(
   LightSources& lightSources,
   const Entity& entity,
+  const MapFormat mapFormat,
   const std::unordered_map<std::string, vm::vec3f>& targetPositions)
 {
-  // Quake 2 scales the lighting of the whole map by 1, while Quake halves it
-  lightSources.rangeScale = floatProperty(entity, "_range").value_or(1.0f);
+  // the light compiler halves the lighting of every map which isn't for Quake 2 or later
+  const auto isHalved = mapFormat == MapFormat::Standard || mapFormat == MapFormat::Valve
+                        || mapFormat == MapFormat::Hexen2;
+  lightSources.rangeScale =
+    floatProperty(entity, "_range").value_or(isHalved ? 0.5f : 1.0f);
 
   if (const auto sunlight = floatProperty(entity, "_sunlight"))
   {
@@ -350,11 +322,11 @@ void addWorldspawnLights(
 
   if (const auto sunlight2 = floatProperty(entity, "_sunlight2"))
   {
-    addSkyLight(lightSources, entity, "_sunlight2_color", *sunlight2, true);
+    addSkyLight(lightSources.skyUpper, entity, "_sunlight2_color", *sunlight2);
   }
   if (const auto sunlight3 = floatProperty(entity, "_sunlight3"))
   {
-    addSkyLight(lightSources, entity, "_sunlight3_color", *sunlight3, false);
+    addSkyLight(lightSources.skyLower, entity, "_sunlight3_color", *sunlight3);
   }
 
   // the "light" property of worldspawn is another name for "_minlight"
@@ -389,53 +361,43 @@ std::optional<vm::vec3f> lightColor(const Entity& entity)
 
 LightSources collectLightSources(const Map& map)
 {
-  const auto entityNodes = collectEntityNodes(map.worldNode());
-  const auto targetPositions = collectTargetPositions(entityNodes);
+  const auto& worldspawn = map.worldNode().entity();
+
+  auto entities = std::vector<const Entity*>{};
+  collectEntities(map.worldNode(), entities);
+  const auto targetPositions = collectTargetPositions(entities);
 
   auto result = LightSources{};
 
   // lights which don't set their own angle scale or fade scale use these
-  auto globalAngleScale = 0.5f;
-  auto distanceScale = 1.0f;
-  for (const auto* entityNode : entityNodes)
-  {
-    const auto& entity = entityNode->entity();
-    if (kdl::cs::str_is_equal(entity.classname(), "worldspawn"))
-    {
-      globalAngleScale = angleScaleOf(entity, globalAngleScale);
-      distanceScale = floatProperty(entity, "_dist").value_or(distanceScale);
-    }
-  }
+  const auto globalAngleScale = angleScaleOf(worldspawn, 0.5f);
+  const auto distanceScale = floatProperty(worldspawn, "_dist").value_or(1.0f);
 
-  for (const auto* entityNode : entityNodes)
-  {
-    const auto& entity = entityNode->entity();
+  addWorldspawnLights(result, worldspawn, map.worldNode().mapFormat(), targetPositions);
 
-    if (kdl::cs::str_is_equal(entity.classname(), "worldspawn"))
+  for (const auto* entity : entities)
+  {
+    if (isLightEntity(*entity) && castsLight(*entity))
     {
-      addWorldspawnLights(result, entity, targetPositions);
-    }
-    else if (isLightEntity(entity) && castsLight(entity))
-    {
-      const auto brightness = floatProperty(entity, "light").value_or(300.0f);
+      const auto brightness = floatProperty(*entity, "light").value_or(300.0f);
 
       // a light entity can stand in for the sunlight keys of worldspawn
-      if (intProperty(entity, "_sun").value_or(0) == 1)
+      if (intProperty(*entity, "_sun").value_or(0) == 1)
       {
-        addSun(result, entity, targetPositions, brightness, globalAngleScale);
+        addSun(result, *entity, targetPositions, brightness, globalAngleScale);
       }
-      else if (intProperty(entity, "_sunlight2").value_or(0) == 1)
+      else if (intProperty(*entity, "_sunlight2").value_or(0) == 1)
       {
-        addSkyLight(result, entity, "_color", brightness, true);
+        addSkyLight(result.skyUpper, *entity, "_color", brightness);
       }
-      else if (intProperty(entity, "_sunlight3").value_or(0) == 1)
+      else if (intProperty(*entity, "_sunlight3").value_or(0) == 1)
       {
-        addSkyLight(result, entity, "_color", brightness, false);
+        addSkyLight(result.skyLower, *entity, "_color", brightness);
       }
       else
       {
         addPointLight(
-          result, entity, targetPositions, brightness, globalAngleScale, distanceScale);
+          result, *entity, targetPositions, brightness, globalAngleScale, distanceScale);
       }
     }
   }

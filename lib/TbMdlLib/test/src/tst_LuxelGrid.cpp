@@ -63,8 +63,7 @@ void setWorldspawnProperty(Map& map, const std::string& key, const std::string& 
 std::unique_ptr<BrushNode> createBrush(const WorldNode& worldNode)
 {
   auto builder = BrushBuilder{worldNode.mapFormat(), worldBounds};
-  return std::make_unique<BrushNode>(
-    builder.createCube(32.0, "sometex") | kdl::value());
+  return std::make_unique<BrushNode>(builder.createCube(32.0, "sometex") | kdl::value());
 }
 
 } // namespace

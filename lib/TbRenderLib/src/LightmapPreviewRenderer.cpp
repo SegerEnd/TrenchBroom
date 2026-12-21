@@ -40,8 +40,7 @@
 
 #include <algorithm>
 #include <cstring>
-#include <numeric>
-#include <string>
+#include <map>
 #include <tuple>
 #include <vector>
 
@@ -50,36 +49,8 @@ namespace tb::render
 namespace
 {
 
-/** How a surface of a compiled map is drawn, resolved once when the renderer is built. */
-struct SurfaceProperties
-{
-  const gl::Material* material = nullptr;
-  bool isSky = false;
-  bool isTransparent = false;
-  size_t atlasIndex = 0;
-
-  friend bool operator==(const SurfaceProperties& lhs, const SurfaceProperties& rhs) =
-    default;
-};
-
-/** A lightmap which lights everything it is applied to fully. */
-gl::Texture createFullbrightAtlas()
-{
-  auto buffer = gl::TextureBuffer{3};
-  std::memset(buffer.data(), 0xFF, buffer.size());
-  return gl::Texture{
-    1, 1, Color{RgbaF{}}, GL_RGB, gl::NoEmbeddedDefaults{}, std::move(buffer)};
-}
-
 gl::Texture createLightmapAtlas(const mdl::LightmapPreviewAtlas& atlas)
 {
-  if (
-    atlas.width == 0 || atlas.height == 0
-    || atlas.rgb.size() < atlas.width * atlas.height * 3)
-  {
-    return createFullbrightAtlas();
-  }
-
   auto buffer = gl::TextureBuffer{atlas.rgb.size()};
   std::memcpy(buffer.data(), atlas.rgb.data(), atlas.rgb.size());
 
@@ -93,23 +64,16 @@ gl::Texture createLightmapAtlas(const mdl::LightmapPreviewAtlas& atlas)
 }
 
 /**
- * Indicates whether the editor draws the faces which the given surface stands for
- * see-through, which is decided the way BrushRenderer decides it: the sky is drawn with
- * the opaque faces, and the rest is what the tags of the map say. A compiled map carries
- * no tags, so they are asked about the material and the entity of the surface instead.
+ * Decides which faces are transparent in the same way as BrushRenderer. A compiled map
+ * has nothing to tag, so the tags are matched against the material and the entity
+ * instead.
  */
 bool isTransparentSurface(
   const mdl::TagManager& tagManager,
   const mdl::LightmapPreviewSurface& surface,
   const gl::Material* material)
 {
-  if (mdl::isSkyMaterial(surface.materialName))
-  {
-    return false;
-  }
-
-  const auto& smartTags = tagManager.smartTags();
-  return std::any_of(smartTags.begin(), smartTags.end(), [&](const auto& tag) {
+  return std::ranges::any_of(tagManager.smartTags(), [&](const auto& tag) {
     return std::ranges::find(tag.attributes(), mdl::TagAttributes::Transparency)
              != tag.attributes().end()
            && (tag.matchesMaterial(material)
@@ -118,112 +82,55 @@ bool isTransparentSurface(
   });
 }
 
-std::vector<gl::Texture> createLightmapAtlases(
-  const std::vector<mdl::LightmapPreviewAtlas>& atlases)
-{
-  auto result = std::vector<gl::Texture>{};
-  result.reserve(std::max(atlases.size(), size_t(1)));
-
-  for (const auto& atlas : atlases)
-  {
-    result.push_back(createLightmapAtlas(atlas));
-  }
-
-  if (result.empty())
-  {
-    // keep the geometry visible if the compiled map brought no lightmaps at all
-    result.push_back(createFullbrightAtlas());
-  }
-
-  return result;
-}
-
 } // namespace
 
 LightmapPreviewRenderer::LightmapPreviewRenderer(
   const mdl::LightmapPreview& preview,
   const mdl::MaterialManager& materialManager,
   const mdl::TagManager& tagManager)
-  : m_lightmapAtlases{createLightmapAtlases(preview.atlases)}
 {
-  // resolve what every surface is drawn with before they are grouped by it
-  auto properties = std::vector<SurfaceProperties>{};
-  properties.reserve(preview.surfaces.size());
+  for (const auto& atlas : preview.atlases)
+  {
+    m_lightmapAtlases.push_back(createLightmapAtlas(atlas));
+  }
+
+  auto batches =
+    std::map<std::tuple<size_t, const gl::Material*, bool>, std::vector<Vertex>>{};
 
   for (const auto& surface : preview.surfaces)
   {
     const auto* material = materialManager.material(surface.materialName);
-    properties.push_back(SurfaceProperties{
-      material,
-      mdl::isSkyMaterial(surface.materialName),
-      isTransparentSurface(tagManager, surface, material),
-      std::min(surface.atlasIndex, m_lightmapAtlases.size() - 1)});
-  }
-
-  // group the surfaces by material, and by the page of the atlas their lightmaps went
-  // to, so that each of the two is bound only once
-  auto surfaceOrder = std::vector<size_t>(preview.surfaces.size());
-  std::iota(surfaceOrder.begin(), surfaceOrder.end(), 0);
-  std::stable_sort(
-    surfaceOrder.begin(), surfaceOrder.end(), [&](const auto lhs, const auto rhs) {
-      return std::tie(preview.surfaces[lhs].materialName, properties[lhs].atlasIndex)
-             < std::tie(preview.surfaces[rhs].materialName, properties[rhs].atlasIndex);
-    });
-
-  auto vertices = std::vector<Vertex>{};
-  vertices.reserve(preview.vertices.size() * 3);
-
-  const auto* batchSurface = static_cast<const mdl::LightmapPreviewSurface*>(nullptr);
-  auto batchProperties = SurfaceProperties{};
-
-  for (const auto surfaceIndex : surfaceOrder)
-  {
-    const auto& surface = preview.surfaces[surfaceIndex];
-    const auto& surfaceProperties = properties[surfaceIndex];
-    if (surface.vertexCount < 3)
+    const auto isSky = mdl::isSkyMaterial(surface.materialName);
+    if (!isSky && isTransparentSurface(tagManager, surface, material))
     {
       continue;
-    }
-
-    // see RenderContext::showTransparentFaces: the editor draws these itself
-    if (surfaceProperties.isTransparent)
-    {
-      continue;
-    }
-
-    if (
-      !batchSurface || batchSurface->materialName != surface.materialName
-      || batchProperties != surfaceProperties)
-    {
-      batchSurface = &surface;
-      batchProperties = surfaceProperties;
-      m_batches.push_back(Batch{
-        surfaceProperties.material,
-        surfaceProperties.isSky,
-        surfaceProperties.atlasIndex,
-        GLint(vertices.size()),
-        0});
     }
 
     // triangulate the surface as a fan
+    auto& vertices = batches[{surface.atlasIndex, material, isSky}];
     for (size_t i = 2; i < surface.vertexCount; ++i)
     {
-      for (const auto vertexIndex : {
-             surface.firstVertex,
-             surface.firstVertex + i - 1,
-             surface.firstVertex + i,
-           })
+      for (const auto offset : {size_t(0), i - 1, i})
       {
-        const auto& vertex = preview.vertices[vertexIndex];
-        vertices.push_back(
-          Vertex{vertex.position, vertex.normal, vertex.uv, vertex.lightmapUv});
+        const auto& vertex = preview.vertices[surface.firstVertex + offset];
+        vertices.emplace_back(
+          vertex.position, vertex.normal, vertex.uv, vertex.lightmapUv);
       }
     }
-
-    m_batches.back().vertexCount =
-      GLsizei(vertices.size()) - m_batches.back().firstVertex;
   }
 
+  auto vertices = std::vector<Vertex>{};
+  for (const auto& [key, batchVertices] : batches)
+  {
+    const auto& [atlasIndex, material, isSky] = key;
+    m_batches.push_back(Batch{
+      atlasIndex,
+      material,
+      isSky,
+      GLint(vertices.size()),
+      GLsizei(batchVertices.size())});
+    vertices.insert(vertices.end(), batchVertices.begin(), batchVertices.end());
+  }
   m_vertexArray = gl::VertexArray::move(std::move(vertices));
 }
 
@@ -263,11 +170,7 @@ void LightmapPreviewRenderer::render(RenderContext& renderContext)
   // the faces of a compiled map are wound for the engine, so don't cull them here
   gl.disable(GL_CULL_FACE);
 
-  // These faces stand in for the faces of the editor geometry, which are not drawn while
-  // they are, so they are drawn at the depth the map is drawn at. Putting them in front
-  // of it instead would put them in front of everything else too: the offsets which
-  // separate the faces of the map from its edges converge with distance, so anything
-  // wedged between them wins near the camera and loses far away from it.
+  // these faces replace the opaque faces of the editor, so they are drawn at their depth
   gl.enable(GL_DEPTH_TEST);
   gl.depthFunc(GL_LEQUAL);
   gl::glResetEdgeOffset(gl);
@@ -280,7 +183,6 @@ void LightmapPreviewRenderer::render(RenderContext& renderContext)
   shader.set("LightingExposure", pref(Preferences::LightmapPreviewExposure));
   shader.set("CameraPosition", renderContext.camera().position());
 
-  // these faces stand in for the faces of the editor, so they carry its grid as well
   shader.set("RenderGrid", renderContext.showGrid());
   shader.set("GridSize", static_cast<float>(renderContext.gridSize()));
   shader.set("GridAlpha", pref(Preferences::GridAlpha));
@@ -298,21 +200,17 @@ void LightmapPreviewRenderer::render(RenderContext& renderContext)
   {
     gl.activeTexture(GL_TEXTURE0 + 2);
     skyTexture->activate(gl);
+    gl.activeTexture(GL_TEXTURE0);
   }
 
-  gl.activeTexture(GL_TEXTURE1);
   gl.enable(GL_TEXTURE_2D);
 
-  gl.activeTexture(GL_TEXTURE0);
-  gl.enable(GL_TEXTURE_2D);
-
-  auto* activeAtlas = static_cast<gl::Texture*>(nullptr);
+  const auto* activeAtlas = static_cast<const gl::Texture*>(nullptr);
 
   for (const auto& batch : m_batches)
   {
-    // The editor draws the faces with real per-pixel blending itself, sorted by distance,
-    // see BrushRenderer. Whether a material blends can depend on its texture, which might
-    // not have been loaded yet when the batches were built.
+    // The editor draws blended faces itself, too. This depends on the texture, which
+    // might not have been loaded yet when the batches were built.
     if (
       !batch.isSky && batch.material
       && batch.material->effectiveBlendFunc().enable
@@ -321,24 +219,14 @@ void LightmapPreviewRenderer::render(RenderContext& renderContext)
       continue;
     }
 
-    // the lightmaps of a map rarely fill more than one page, so this usually binds the
-    // atlas once for all batches
-    auto& lightmapAtlas = m_lightmapAtlases[batch.atlasIndex];
+    const auto& lightmapAtlas = m_lightmapAtlases[batch.atlasIndex];
     if (activeAtlas != &lightmapAtlas)
     {
-      gl.activeTexture(GL_TEXTURE1);
-      if (activeAtlas)
-      {
-        activeAtlas->deactivate(gl);
-      }
+      activeAtlas = &lightmapAtlas;
+      gl.activeTexture(GL_TEXTURE0 + 1);
       lightmapAtlas.activate(gl, GL_LINEAR, GL_LINEAR);
       gl.activeTexture(GL_TEXTURE0);
-
-      if (showLuxelGrid)
-      {
-        shader.set("LightmapSize", lightmapAtlas.sizef());
-      }
-      activeAtlas = &lightmapAtlas;
+      shader.set("LightmapSize", lightmapAtlas.sizef());
     }
 
     const auto* texture = gl::getTexture(batch.material);
@@ -374,14 +262,11 @@ void LightmapPreviewRenderer::render(RenderContext& renderContext)
     skyTexture->deactivate(gl);
   }
 
-  gl.activeTexture(GL_TEXTURE1);
   if (activeAtlas)
   {
+    gl.activeTexture(GL_TEXTURE0 + 1);
     activeAtlas->deactivate(gl);
   }
-  // leaving the second texture unit enabled would change how anything drawn afterwards is
-  // textured
-  gl.disable(GL_TEXTURE_2D);
   gl.activeTexture(GL_TEXTURE0);
   gl.enable(GL_CULL_FACE);
 

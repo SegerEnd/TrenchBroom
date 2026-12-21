@@ -124,7 +124,8 @@ TEST_CASE("packDynamicLighting")
     const auto lighting = packDynamicLighting(lightSources, viewPosition);
 
     REQUIRE(lighting.lightCount == 2);
-    CHECK(lighting.attenuation[0].x() == float(int(mdl::LightAttenuation::InverseSquare)));
+    CHECK(
+      lighting.attenuation[0].x() == float(int(mdl::LightAttenuation::InverseSquare)));
     CHECK(lighting.attenuation[1].x() == float(int(mdl::LightAttenuation::Linear)));
   }
 
@@ -182,12 +183,9 @@ TEST_CASE("packDynamicLighting")
   SECTION("the sky, the minimum light and the range are passed through")
   {
     auto lightSources = mdl::LightSources{};
-    lightSources.sky.upperColor = {0.25f, 0.5f, 0.75f};
-    lightSources.sky.upperBrightness = 30.0f;
-    lightSources.sky.lowerColor = {0.75f, 0.5f, 0.25f};
-    lightSources.sky.lowerBrightness = 10.0f;
-    lightSources.minLight.color = {0.1f, 0.2f, 0.3f};
-    lightSources.minLight.brightness = 5.0f;
+    lightSources.skyUpper = {{0.25f, 0.5f, 0.75f}, 30.0f};
+    lightSources.skyLower = {{0.75f, 0.5f, 0.25f}, 10.0f};
+    lightSources.minLight = {{0.1f, 0.2f, 0.3f}, 5.0f};
     lightSources.rangeScale = 0.5f;
 
     const auto lighting = packDynamicLighting(lightSources, viewPosition);

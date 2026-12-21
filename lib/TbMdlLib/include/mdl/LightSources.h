@@ -77,23 +77,9 @@ struct SunLight
 };
 
 /**
- * The light which the sky emits, from the "_sunlight2" and "_sunlight3" properties. The
- * light compiler emits it from a dome of suns, which is approximated here by lighting the
- * upper and the lower hemisphere separately.
+ * A light which reaches every surface it applies to evenly.
  */
-struct SkyLight
-{
-  vm::vec3f upperColor = {1, 1, 1};
-  float upperBrightness = 0.0f;
-  vm::vec3f lowerColor = {1, 1, 1};
-  float lowerBrightness = 0.0f;
-};
-
-/**
- * The least amount of light which every surface receives. Unlike the other lights, it is
- * not added to them, but raises each color channel to at least its own value.
- */
-struct MinLight
+struct AmbientLight
 {
   vm::vec3f color = {1, 1, 1};
   float brightness = 0.0f;
@@ -106,8 +92,17 @@ struct LightSources
 {
   std::vector<PointLight> pointLights;
   std::vector<SunLight> suns;
-  SkyLight sky;
-  MinLight minLight;
+  /**
+   * The light of the upper and lower hemisphere of the sky, from the "_sunlight2" and
+   * "_sunlight3" properties. The light compiler emits it from a dome of suns instead.
+   */
+  AmbientLight skyUpper;
+  AmbientLight skyLower;
+  /**
+   * The least light which every surface receives. It is not added to the other lights,
+   * but raises each color channel to at least its own value.
+   */
+  AmbientLight minLight;
   /** Scales the lighting of the whole map, from the "_range" property. */
   float rangeScale = 1.0f;
 };
@@ -126,8 +121,8 @@ LightSources collectLightSources(const Map& map);
 bool isLightEntity(const Entity& entity);
 
 /**
- * The color of the light the entity casts, with its components between 0 and 1, or nullopt
- * if it doesn't give one and the compiler will light the map with plain white.
+ * The color of the light the entity casts, with its components between 0 and 1, or
+ * nullopt if it doesn't give one and the compiler will light the map with plain white.
  */
 std::optional<vm::vec3f> lightColor(const Entity& entity);
 

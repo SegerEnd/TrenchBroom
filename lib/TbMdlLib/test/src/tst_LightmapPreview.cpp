@@ -451,6 +451,49 @@ TEST_CASE("loadLightmapPreview")
     }
   }
 
+  SECTION("rejects files which are damaged")
+  {
+    auto contents = BspContents{};
+    contents.lighting = solidLighting(25, 100);
+    auto bytes = buildBsp(contents);
+
+    SECTION("a lump exceeds the file")
+    {
+      const auto length = int32_t(bytes.size());
+      std::memcpy(bytes.data() + 8 + 7 * 8 + 4, &length, sizeof(length));
+      CHECK(load(bytes).is_error());
+    }
+
+    SECTION("the file is truncated")
+    {
+      bytes.resize(bytes.size() / 2);
+      CHECK(load(bytes).is_error());
+    }
+
+    SECTION("a face refers to a negative edge")
+    {
+      auto facesOffset = int32_t(0);
+      std::memcpy(&facesOffset, bytes.data() + 8 + 6 * 8, sizeof(facesOffset));
+      const auto firstSurfEdge = int32_t(-2);
+      std::memcpy(bytes.data() + facesOffset + 8, &firstSurfEdge, sizeof(firstSurfEdge));
+      CHECK(load(bytes).is_error());
+    }
+  }
+
+  SECTION("shows faces whose decoupled lightmap is empty at full brightness")
+  {
+    auto contents = BspContents{};
+    contents.lighting = solidLighting(4, 100);
+    contents.decoupledLightmapSize = vm::vec<size_t, 2>{0, 2};
+
+    auto result = load(buildBsp(contents));
+    REQUIRE(result.is_success());
+
+    const auto preview = std::move(result) | kdl::value();
+    CHECK(luxelAt(preview, 0)[0] == 255);
+    CHECK(preview.overflowSurfaceCount == 0);
+  }
+
   SECTION("rejects files without lighting data")
   {
     auto contents = BspContents{};

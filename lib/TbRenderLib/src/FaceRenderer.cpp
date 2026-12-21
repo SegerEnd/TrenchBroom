@@ -207,7 +207,7 @@ void FaceRenderer::render(RenderContext& context)
     }
 
     // shade the faces with the lights of the map, if the lighting preview is enabled
-    if (const auto* dynamicLighting = context.dynamicLighting())
+    if (const auto& dynamicLighting = context.dynamicLighting())
     {
       shader.set("ApplyLighting", true);
       shader.set("LightingExposure", prefs.get(Preferences::LightmapPreviewExposure));

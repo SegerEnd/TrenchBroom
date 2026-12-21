@@ -22,6 +22,7 @@
 #include "base/Macros.h"
 #include "gl/GlUtils.h"
 #include "mdl/LuxelGrid.h"
+#include "render/DynamicLighting.h"
 #include "render/Transformation.h"
 
 #include "vm/bbox.h"
@@ -41,7 +42,6 @@ class ShaderManager;
 
 namespace render
 {
-struct DynamicLighting;
 
 enum class RenderMode
 {
@@ -87,8 +87,8 @@ private:
 
   bool m_showFog = false;
 
-  /** The lights to shade the faces with, or null to render them unlit. */
-  const DynamicLighting* m_dynamicLighting = nullptr;
+  /** The lights to shade the faces with, or nullopt to render them unlit. */
+  std::optional<DynamicLighting> m_dynamicLighting;
 
   /** The sky to show on sky faces, or null to show their material instead. */
   const gl::CubeTexture* m_skyTexture = nullptr;
@@ -141,16 +141,10 @@ public:
 
   /**
    * Whether the opaque faces of the editor geometry are drawn. The lighting preview draws
-   * the faces of the compiled map in their place.
+   * the faces of the compiled map in their place, but it leaves the transparent faces to
+   * the editor, because the compilers remove some of them, such as clip and skip.
    */
   bool showOpaqueFaces() const;
-
-  /**
-   * Whether the see-through faces of the editor geometry are drawn. The compilers throw
-   * away the brushes behind some of them, such as clip and skip brushes, so the compiled
-   * map holds no faces which could stand in for these.
-   */
-  bool showTransparentFaces() const;
 
   bool showEdges() const;
   void setShowEdges(bool showEdges);
@@ -179,8 +173,8 @@ public:
   bool showFog() const;
   void setShowFog(bool showFog);
 
-  const DynamicLighting* dynamicLighting() const;
-  void setDynamicLighting(const DynamicLighting* dynamicLighting);
+  const std::optional<DynamicLighting>& dynamicLighting() const;
+  void setDynamicLighting(const DynamicLighting& dynamicLighting);
 
   const gl::CubeTexture* skyTexture() const;
   void setSkyTexture(const gl::CubeTexture* skyTexture);
@@ -189,7 +183,7 @@ public:
   void setShowLightingPreview(bool showLightingPreview);
 
   const std::optional<mdl::LuxelGrid>& luxelGrid() const;
-  void setLuxelGrid(const std::optional<mdl::LuxelGrid>& luxelGrid);
+  void setLuxelGrid(const mdl::LuxelGrid& luxelGrid);
 
   bool showGrid() const;
   void setShowGrid(bool showGrid);

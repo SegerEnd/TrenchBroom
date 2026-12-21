@@ -86,6 +86,7 @@
 #include "ui/AppController.h"
 #include "ui/EnableDisableTagCallback.h"
 #include "ui/FlashSelectionAnimation.h"
+#include "ui/GlQt.h"
 #include "ui/MapDocument.h"
 #include "ui/MapViewActivationTracker.h"
 #include "ui/MapViewToolBox.h"
@@ -144,6 +145,14 @@ MapViewBase::~MapViewBase()
   // Deleting m_compass will access the VBO so we need to be current
   // see: http://doc.qt.io/qt-5/qopenglwidget.html#resource-initialization-and-cleanup
   makeCurrent();
+
+  if (m_lightingPreviewRenderer || m_skyTexture)
+  {
+    // the textures outlive this view unless they are dropped
+    auto gl = GlQt{glFunctions()};
+    dropLightingPreviewRenderer(gl);
+    dropSkyTexture(gl);
+  }
 }
 
 void MapViewBase::setIsCurrent(const bool isCurrent)
@@ -215,7 +224,6 @@ void MapViewBase::createActionsAndUpdatePicking()
 
 void MapViewBase::documentWasLoaded()
 {
-  // the renderer refers to the material manager of the map that was replaced
   invalidateLightingPreviewRenderer();
   createActionsAndUpdatePicking();
   update();
@@ -223,9 +231,7 @@ void MapViewBase::documentWasLoaded()
 
 void MapViewBase::documentDidChange()
 {
-  // a light might have been added, moved or changed
-  invalidateLightSources();
-
+  m_lightSources = std::nullopt;
   updatePickResult();
   updateActionStates();
   update();
@@ -247,8 +253,8 @@ void MapViewBase::toolChanged(Tool&)
 
 void MapViewBase::assetsDidChange()
 {
-  // the lighting preview renderer holds the materials it resolved when it was built
   invalidateLightingPreviewRenderer();
+  m_skyName = std::nullopt;
   createActions();
   update();
 }
@@ -278,11 +284,6 @@ void MapViewBase::pointFileDidChange()
   update();
 }
 
-void MapViewBase::invalidateLightSources()
-{
-  m_lightSources = std::nullopt;
-}
-
 void MapViewBase::updateSkyTexture(gl::Gl& gl)
 {
   const auto& map = m_document.map();
@@ -293,11 +294,7 @@ void MapViewBase::updateSkyTexture(gl::Gl& gl)
   }
 
   m_skyName = skyName;
-  if (m_skyTexture)
-  {
-    m_skyTexture->drop(gl);
-    m_skyTexture = nullptr;
-  }
+  dropSkyTexture(gl);
 
   if (skyName.empty())
   {
@@ -1057,45 +1054,8 @@ void MapViewBase::renderContents(gl::Gl& gl)
     pref(Preferences::TextureMinFilter), pref(Preferences::TextureMagFilter));
   renderContext.setShowMaterials(
     pref(Preferences::FaceRenderMode) == Preferences::FaceRenderModeTextured);
-  const auto showFaces =
-    pref(Preferences::FaceRenderMode) != Preferences::FaceRenderModeSkip;
-  renderContext.setShowFaces(showFaces);
-
-  // The lighting preview draws the lit faces of the compiled map in place of the opaque
-  // faces of the editor geometry, which occupy the same space. Once the map has been
-  // edited it shows geometry which has moved or is gone, so it steps aside until the next
-  // bake replaces it, which is also what makes a brush that was just added visible.
-  const auto showLightingPreview =
-    showFaces && renderMode() == render::RenderMode::Render3D
-    && m_document.lightmapPreview() && !m_document.isLightingPreviewStale();
-
-  // packed once here because every face renderer shades with the same lights
-  auto dynamicLighting = std::optional<render::DynamicLighting>{};
-  if (
-    !showLightingPreview && renderMode() == render::RenderMode::Render3D
-    && pref(Preferences::LiveLighting))
-  {
-    if (!m_lightSources)
-    {
-      m_lightSources = mdl::collectLightSources(m_document.map());
-    }
-    dynamicLighting = render::packDynamicLighting(*m_lightSources, camera().position());
-    renderContext.setDynamicLighting(&*dynamicLighting);
-  }
-
-  renderContext.setShowLightingPreview(showLightingPreview);
-
-  if (renderMode() == render::RenderMode::Render3D && pref(Preferences::ShowSky))
-  {
-    updateSkyTexture(gl);
-    renderContext.setSkyTexture(m_skyTexture.get());
-  }
-
-  if (renderMode() == render::RenderMode::Render3D && pref(Preferences::ShowLuxelGrid))
-  {
-    renderContext.setLuxelGrid(mdl::luxelGrid(m_document.map()));
-  }
-
+  renderContext.setShowFaces(
+    pref(Preferences::FaceRenderMode) != Preferences::FaceRenderModeSkip);
   renderContext.setShowEdges(pref(Preferences::ShowEdges));
   renderContext.setShadeFaces(pref(Preferences::ShadeFaces));
   renderContext.setShowPointEntities(pref(Preferences::ShowPointEntities));
@@ -1116,12 +1076,13 @@ void MapViewBase::renderContents(gl::Gl& gl)
   setupGL(renderContext);
   setRenderOptions(renderContext);
 
+  setupLighting(gl, renderContext);
+
   auto renderBatch = render::RenderBatch{vboManager()};
 
   renderGrid(renderContext, renderBatch);
-  // before the map, so that the selection tint and the edges the map draws over it land
-  // on top of the baked lighting rather than under it
-  if (showLightingPreview)
+  // before the map, so that the selection tint and the edges are drawn over it
+  if (renderContext.showLightingPreview())
   {
     renderLightingPreview(renderContext, renderBatch);
   }
@@ -1209,29 +1170,53 @@ void MapViewBase::invalidatePortalFileRenderer()
   m_portalFileRenderer = nullptr;
 }
 
+void MapViewBase::setupLighting(gl::Gl& gl, render::RenderContext& renderContext)
+{
+  if (renderMode() != render::RenderMode::Render3D)
+  {
+    return;
+  }
+
+  // a stale preview is hidden until it is baked again, which shows the edited brushes
+  const auto* lightingPreview = m_document.lightingPreview();
+  if (renderContext.showFaces() && lightingPreview && !lightingPreview->stale)
+  {
+    renderContext.setShowLightingPreview(true);
+  }
+  else if (pref(Preferences::LiveLighting))
+  {
+    if (!m_lightSources)
+    {
+      m_lightSources = mdl::collectLightSources(m_document.map());
+    }
+    renderContext.setDynamicLighting(
+      render::packDynamicLighting(*m_lightSources, camera().position()));
+  }
+
+  if (pref(Preferences::ShowSky))
+  {
+    updateSkyTexture(gl);
+    renderContext.setSkyTexture(m_skyTexture.get());
+  }
+
+  if (pref(Preferences::ShowLuxelGrid))
+  {
+    renderContext.setLuxelGrid(mdl::luxelGrid(m_document.map()));
+  }
+}
+
 void MapViewBase::renderLightingPreview(
   render::RenderContext& renderContext, render::RenderBatch& renderBatch)
 {
   if (m_lightingPreviewRendererInvalid)
   {
-    if (m_lightingPreviewRenderer)
-    {
-      m_lightingPreviewRenderer->drop(renderContext.gl());
-      m_lightingPreviewRenderer = nullptr;
-    }
-    m_lightingPreviewRendererInvalid = false;
-  }
-
-  const auto* lightmapPreview = m_document.lightmapPreview();
-  if (!lightmapPreview)
-  {
-    return;
+    dropLightingPreviewRenderer(renderContext.gl());
   }
 
   if (!m_lightingPreviewRenderer)
   {
     m_lightingPreviewRenderer = std::make_unique<render::LightmapPreviewRenderer>(
-      *lightmapPreview,
+      m_document.lightingPreview()->preview,
       m_document.map().assetManager().materialManager(),
       m_document.map().tagManager());
   }
@@ -1241,9 +1226,27 @@ void MapViewBase::renderLightingPreview(
 
 void MapViewBase::invalidateLightingPreviewRenderer()
 {
-  // the renderer owns a lightmap atlas, which can only be released while its context is
-  // current, so it is dropped when the view next renders
+  // its textures can only be dropped while the context is current, i.e. when rendering
   m_lightingPreviewRendererInvalid = true;
+}
+
+void MapViewBase::dropLightingPreviewRenderer(gl::Gl& gl)
+{
+  if (m_lightingPreviewRenderer)
+  {
+    m_lightingPreviewRenderer->drop(gl);
+    m_lightingPreviewRenderer = nullptr;
+  }
+  m_lightingPreviewRendererInvalid = false;
+}
+
+void MapViewBase::dropSkyTexture(gl::Gl& gl)
+{
+  if (m_skyTexture)
+  {
+    m_skyTexture->drop(gl);
+    m_skyTexture = nullptr;
+  }
 }
 
 void MapViewBase::validatePortalFileRenderer(render::RenderContext&)

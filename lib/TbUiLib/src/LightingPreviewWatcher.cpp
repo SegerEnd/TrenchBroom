@@ -54,12 +54,6 @@ WriteTimes writeTimesOf(const std::filesystem::path& path)
   };
 }
 
-bool fileExists(const std::filesystem::path& path)
-{
-  auto error = std::error_code{};
-  return std::filesystem::exists(path, error) && !error;
-}
-
 } // namespace
 
 LightingPreviewWatcher::LightingPreviewWatcher(MapDocument& document, QObject* parent)
@@ -92,14 +86,14 @@ void LightingPreviewWatcher::connectObservers()
 
 void LightingPreviewWatcher::lightingPreviewWasLoaded()
 {
-  if (m_document.lightingPreviewSource() == LightingPreviewSource::File)
+  // the lighting which the editor bakes is replaced by the session which bakes it
+  if (const auto* lightingPreview = m_document.lightingPreview(); lightingPreview->baked)
   {
-    watch(m_document.lightingPreviewPath());
+    stopWatching();
   }
   else
   {
-    // the lighting which the editor bakes is replaced by the session which bakes it
-    stopWatching();
+    watch(lightingPreview->path);
   }
 }
 
@@ -114,25 +108,12 @@ void LightingPreviewWatcher::lightingPreviewWasUnloaded()
 
 void LightingPreviewWatcher::watch(const std::filesystem::path& path)
 {
-  if (path != m_path)
-  {
-    stopWatching();
-    m_path = path;
-  }
+  const auto writeTimes = writeTimesOf(path);
 
-  m_writeTimes = writeTimesOf(m_path);
-
-  if (const auto pathString = pathAsQString(m_path);
-      !m_watcher->files().contains(pathString))
-  {
-    m_watcher->addPath(pathString);
-  }
-
-  if (const auto directoryString = pathAsQString(m_path.parent_path());
-      !directoryString.isEmpty() && !m_watcher->directories().contains(directoryString))
-  {
-    m_watcher->addPath(directoryString);
-  }
+  stopWatching();
+  m_path = path;
+  m_writeTimes = writeTimes;
+  m_watcher->addPaths({pathAsQString(m_path), pathAsQString(m_path.parent_path())});
 }
 
 void LightingPreviewWatcher::stopWatching()
@@ -148,20 +129,15 @@ void LightingPreviewWatcher::stopWatching()
 
 void LightingPreviewWatcher::reloadIfChanged()
 {
-  if (m_path.empty() || !fileExists(m_path))
+  const auto writeTimes = writeTimesOf(m_path);
+  if (writeTimes.map != std::filesystem::file_time_type{} && writeTimes != m_writeTimes)
   {
-    return;
-  }
-
-  if (const auto writeTimes = writeTimesOf(m_path); writeTimes != m_writeTimes)
-  {
+    // a map which cannot be read is still being written, so keep watching it
+    const auto path = m_path;
     m_reloading = true;
-    m_document.loadLightingPreview(m_path);
+    m_document.loadLightingPreview(path);
     m_reloading = false;
-
-    // a map which was replaced rather than written over is no longer being watched, and
-    // one which could not be read is watched until it can be
-    watch(m_path);
+    watch(path);
   }
 }
 

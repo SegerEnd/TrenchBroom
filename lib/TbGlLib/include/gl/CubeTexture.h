@@ -55,7 +55,6 @@ public:
 
   deleteCopyAndMove(CubeTexture);
 
-  size_t size() const;
   bool isReady() const;
 
   void upload(Gl& gl);

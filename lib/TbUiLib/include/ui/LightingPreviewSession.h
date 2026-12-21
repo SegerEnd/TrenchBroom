@@ -87,7 +87,6 @@ private:
   std::function<void()> m_processSucceeded;
 
   bool m_enabled = false;
-  bool m_bakePending = false;
   std::chrono::steady_clock::time_point m_bakeStarted;
   std::string m_lastError;
 
@@ -97,17 +96,11 @@ public:
   explicit LightingPreviewSession(MapDocument& document, QObject* parent = nullptr);
   ~LightingPreviewSession() override;
 
-  bool enabled() const;
-  void setEnabled(bool enabled);
-
-  /** Bakes the lighting now, without waiting for the map to become quiet. */
-  void bakeNow();
-
 private:
   void connectObservers();
+  void updateEnabled();
   void mapDidChange(const std::vector<mdl::Node*>& nodes);
   void preferenceDidChange(const std::filesystem::path& path);
-  void scheduleBake();
   void startBake();
   void runTool(
     const std::filesystem::path& tool,

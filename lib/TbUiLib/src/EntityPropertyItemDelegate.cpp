@@ -123,8 +123,9 @@ bool EntityPropertyItemDelegate::editorEvent(
     auto* sourceModel = qobject_cast<EntityPropertyModel*>(m_proxyModel->sourceModel());
     const auto sourceIndex = m_proxyModel->mapToSource(index);
 
-    if (const auto color =
-          sourceModel ? sourceModel->propertyColor(sourceIndex) : std::nullopt)
+    if (
+      const auto color =
+        sourceModel ? sourceModel->propertyColor(sourceIndex) : std::nullopt)
     {
       auto styleOption = option;
       initStyleOption(&styleOption, index);

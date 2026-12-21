@@ -21,9 +21,11 @@
 
 #include "gl/Texture.h"
 #include "gl/VertexArray.h"
+#include "gl/VertexAttributeType.h"
 #include "gl/VertexType.h"
 #include "render/Renderable.h"
 
+#include <string>
 #include <vector>
 
 namespace tb
@@ -53,33 +55,39 @@ class RenderContext;
 class LightmapPreviewRenderer : public DirectRenderable
 {
 private:
-  using Vertex = gl::VertexTypes::P3NT2T2::Vertex;
+  struct LightmapUvName
+  {
+    static inline const auto name = std::string{"lightmapUv"};
+  };
+
+  using Vertex = gl::VertexType<
+    gl::VertexAttributeTypes::P3,
+    gl::VertexAttributeTypes::N,
+    gl::VertexAttributeTypes::Uv02,
+    gl::GLVertexAttributeUser<LightmapUvName, GL_FLOAT, 2, false>>::Vertex;
 
   /**
-   * A range of vertices sharing a material and a page of the lightmap atlas, resolved
-   * when the renderer is built. The renderer must be rebuilt when the material
-   * collections change.
+   * A range of vertices sharing a page of the lightmap atlas and a material. The renderer
+   * must be rebuilt when the materials change.
    */
   struct Batch
   {
+    size_t atlasIndex;
     const gl::Material* material;
     bool isSky;
-    size_t atlasIndex;
     GLint firstVertex;
     GLsizei vertexCount;
   };
 
   gl::VertexArray m_vertexArray;
-  /** One texture per page of the lightmap atlas, and never empty. */
+  /** One texture per page of the lightmap atlas. */
   std::vector<gl::Texture> m_lightmapAtlases;
   std::vector<Batch> m_batches;
 
 public:
   /**
-   * @param preview the lit geometry of a compiled map
-   * @param materialManager the materials of the editor, which the surfaces are drawn with
-   * @param tagManager the tags of the map, which say which surfaces the editor draws
-   * see-through
+   * The tags say which surfaces are transparent. These are left out, because the editor
+   * draws the corresponding faces itself.
    */
   LightmapPreviewRenderer(
     const mdl::LightmapPreview& preview,

@@ -75,8 +75,6 @@ class CompilationDialog;
 class Console;
 class InfoPanel;
 class Inspector;
-class LightingPreviewSession;
-class LightingPreviewWatcher;
 enum class InspectorPage;
 class MapDocument;
 class MapViewBase;
@@ -116,9 +114,6 @@ private:
 
   QPointer<CompilationDialog> m_compilationDialog;
   QPointer<ObjExportDialog> m_objExportDialog;
-
-  std::unique_ptr<LightingPreviewSession> m_lightingPreviewSession;
-  std::unique_ptr<LightingPreviewWatcher> m_lightingPreviewWatcher;
 
   std::optional<std::string> m_lastCompilationProfileName;
 

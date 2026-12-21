@@ -26,12 +26,12 @@
 #include "kd/result_fold.h"
 #include "kd/string_compare.h"
 
-#include <algorithm>
-#include <array>
-
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include <fmt/ranges.h>
+
+#include <algorithm>
+#include <array>
 
 
 namespace tb::mdl

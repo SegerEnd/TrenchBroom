@@ -30,6 +30,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -109,7 +110,7 @@ private:
 
   /** The sky of the map, loaded lazily, and the name it was loaded from. */
   std::unique_ptr<gl::CubeTexture> m_skyTexture;
-  std::string m_skyName;
+  std::optional<std::string> m_skyName;
 
   /**
    * Tracks whether this map view has most recently gotten the focus. This is tracked and
@@ -365,8 +366,10 @@ private: // implement RenderView interface
   void renderLightingPreview(
     render::RenderContext& renderContext, render::RenderBatch& renderBatch);
   void invalidateLightingPreviewRenderer();
-  void invalidateLightSources();
+  void dropLightingPreviewRenderer(gl::Gl& gl);
+  void setupLighting(gl::Gl& gl, render::RenderContext& renderContext);
   void updateSkyTexture(gl::Gl& gl);
+  void dropSkyTexture(gl::Gl& gl);
 
   void renderCompass(render::RenderBatch& renderBatch);
   void renderFPS(render::RenderContext& renderContext, render::RenderBatch& renderBatch);

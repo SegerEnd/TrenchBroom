@@ -181,9 +181,9 @@ MapWindow::MapWindow(AppController& appController, std::unique_ptr<MapDocument> 
 {
   contract_pre(m_document != nullptr);
 
-  // must exist before the menus are created, because they query its state
-  m_lightingPreviewSession = std::make_unique<LightingPreviewSession>(*m_document, this);
-  m_lightingPreviewWatcher = std::make_unique<LightingPreviewWatcher>(*m_document, this);
+  // both are owned by this window
+  new LightingPreviewSession{*m_document, this};
+  new LightingPreviewWatcher{*m_document, this};
 
   setAttribute(Qt::WA_DeleteOnClose);
   setObjectName("MapWindow");

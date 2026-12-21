@@ -101,9 +101,9 @@ private:
   void clearBackground(gl::Gl& gl);
   void renderFocusIndicator(gl::Gl& gl);
 
+protected:
   QOpenGLFunctions_2_1& glFunctions();
 
-protected:
   // called by initializeGL by default
   virtual bool doInitializeGL();
 

@@ -32,56 +32,43 @@
 #include "mdl/WorldNode.h"
 
 #include "kd/result.h"
+#include "kd/result_fold.h"
 #include "kd/string_compare.h"
 #include "kd/string_format.h"
 
 #include <array>
 #include <cstring>
 #include <filesystem>
-#include <vector>
+#include <ranges>
+#include <string_view>
+#include <utility>
 
 namespace tb::mdl
 {
 namespace
 {
 
-/**
- * How an image must be turned to end up in the orientation which OpenGL expects for its
- * side of the cube map.
- */
-enum class Rotation
-{
-  None,
-  Clockwise,
-  CounterClockwise,
-  Half,
-};
-
+/** How the image of a side of the sky must be turned for the cube map. */
 struct SkySide
 {
   std::string_view suffix;
-  Rotation rotation;
-  bool mirrorHorizontally;
-  bool mirrorVertically;
+  bool swapAxes;
+  bool flipX;
+  bool flipY;
 };
 
 /**
- * The sides of the sky, in the order in which OpenGL expects the sides of a cube map.
- *
- * The engines name the sides after the directions of the Quake coordinate system: rt is
- * +x, lf is -x, bk is +y, ft is -y, up is +z and dn is -z. The names are not consistent
- * with each other by a quarter turn, and the images are stored in the orientation in
- * which the engines draw them on the inside of a box, so each of them has to be turned to
- * line up with the side of the cube map. These are the same turns that the lightpreview
- * tool of ericw-tools applies.
+ * The sides of the sky, in the order in which OpenGL expects the sides of a cube map: +x,
+ * -x, +y, -y, +z, -z. The engines store the images in the orientation in which they draw
+ * them on the inside of a box, so they must be turned to line up with the cube map.
  */
 constexpr auto SkySides = std::array<SkySide, gl::CubeSideCount>{{
-  {"rt", Rotation::Clockwise, true, false},        // +x
-  {"lf", Rotation::CounterClockwise, true, false}, // -x
-  {"bk", Rotation::Half, true, false},             // +y
-  {"ft", Rotation::None, true, false},             // -y
-  {"up", Rotation::CounterClockwise, false, true}, // +z
-  {"dn", Rotation::Clockwise, true, false},        // -z
+  {"rt", true, false, false},
+  {"lf", true, true, true},
+  {"bk", false, false, true},
+  {"ft", false, true, false},
+  {"up", true, false, false},
+  {"dn", true, false, false},
 }};
 
 /** The directories and file types which the engines look in for the sides of the sky. */
@@ -89,62 +76,27 @@ constexpr auto SkyDirectories = std::array<std::string_view, 2>{"env", "gfx/env"
 constexpr auto SkyExtensions =
   std::array<std::string_view, 5>{".tga", ".png", ".pcx", ".jpg", ".bmp"};
 
-/**
- * Turns and mirrors a square image. The rotation is applied first, like the image
- * libraries of the tools which define these orientations do it.
- */
-gl::TextureBuffer transformImage(
+gl::TextureBuffer turnImage(
   const gl::TextureBuffer& buffer,
   const size_t size,
   const size_t bytesPerPixel,
   const SkySide& side)
 {
   auto result = gl::TextureBuffer{size * size * bytesPerPixel};
-
-  const auto* source = buffer.data();
-  auto* target = result.data();
-
   for (size_t y = 0; y < size; ++y)
   {
     for (size_t x = 0; x < size; ++x)
     {
-      auto sourceX = x;
-      auto sourceY = y;
-
-      switch (side.rotation)
-      {
-      case Rotation::Clockwise:
-        sourceX = y;
-        sourceY = size - 1 - x;
-        break;
-      case Rotation::CounterClockwise:
-        sourceX = size - 1 - y;
-        sourceY = x;
-        break;
-      case Rotation::Half:
-        sourceX = size - 1 - x;
-        sourceY = size - 1 - y;
-        break;
-      case Rotation::None:
-        break;
-      }
-
-      if (side.mirrorHorizontally)
-      {
-        sourceX = size - 1 - sourceX;
-      }
-      if (side.mirrorVertically)
-      {
-        sourceY = size - 1 - sourceY;
-      }
-
+      const auto sourceX = side.swapAxes ? y : x;
+      const auto sourceY = side.swapAxes ? x : y;
+      const auto source = (side.flipY ? size - 1 - sourceY : sourceY) * size
+                          + (side.flipX ? size - 1 - sourceX : sourceX);
       std::memcpy(
-        target + (y * size + x) * bytesPerPixel,
-        source + (sourceY * size + sourceX) * bytesPerPixel,
+        result.data() + (y * size + x) * bytesPerPixel,
+        buffer.data() + source * bytesPerPixel,
         bytesPerPixel);
     }
   }
-
   return result;
 }
 
@@ -201,62 +153,45 @@ Result<std::unique_ptr<gl::CubeTexture>> loadSkyBox(
     return Error{"The map has no sky"};
   }
 
-  auto buffers = std::array<gl::TextureBuffer, gl::CubeSideCount>{};
-  auto size = size_t(0);
-  auto format = GLenum(GL_RGBA);
+  return SkySides | std::views::transform([&](const auto& side) {
+           return loadSkySide(fs, skyName, side.suffix);
+         })
+         | kdl::fold
+         | kdl::and_then(
+           [&](const auto& textures) -> Result<std::unique_ptr<gl::CubeTexture>> {
+             const auto size = textures.front().width();
+             const auto format = textures.front().format();
 
-  for (size_t i = 0; i < gl::CubeSideCount; ++i)
-  {
-    const auto& side = SkySides[i];
+             auto buffers = std::array<gl::TextureBuffer, gl::CubeSideCount>{};
+             for (size_t i = 0; i < gl::CubeSideCount; ++i)
+             {
+               const auto& texture = textures[i];
+               const auto& textureBuffers = texture.buffersIfLoaded();
+               if (
+                 texture.width() != size || texture.height() != size
+                 || texture.format() != format || textureBuffers.empty())
+               {
+                 return Error{fmt::format(
+                   "The sides of sky '{}' must be square and have the same size and "
+                   "format",
+                   skyName)};
+               }
+               buffers[i] = turnImage(
+                 textureBuffers.front(),
+                 size,
+                 gl::bytesPerPixelForFormat(format),
+                 SkySides[i]);
+             }
 
-    auto texture = loadSkySide(fs, skyName, side.suffix);
-    if (texture.is_error())
-    {
-      return std::move(texture)
-             | kdl::transform([](auto) { return std::unique_ptr<gl::CubeTexture>{}; });
-    }
-
-    const auto& value = texture.value();
-    if (value.width() != value.height())
-    {
-      return Error{
-        fmt::format("The {} side of sky '{}' is not square", side.suffix, skyName)};
-    }
-
-    if (i == 0)
-    {
-      size = value.width();
-      format = value.format();
-    }
-    else if (value.width() != size || value.format() != format)
-    {
-      return Error{fmt::format(
-        "The sides of sky '{}' don't all have the same size and format", skyName)};
-    }
-
-    const auto& sideBuffers = value.buffersIfLoaded();
-    if (sideBuffers.empty())
-    {
-      return Error{
-        fmt::format("Couldn't read the {} side of sky '{}'", side.suffix, skyName)};
-    }
-
-    buffers[i] =
-      transformImage(sideBuffers.front(), size, gl::bytesPerPixelForFormat(format), side);
-  }
-
-  return std::make_unique<gl::CubeTexture>(size, format, std::move(buffers));
+             return std::make_unique<gl::CubeTexture>(size, format, std::move(buffers));
+           });
 }
 
 bool isSkyMaterial(const std::string& materialName)
 {
-  // the games either name the sky texture "sky" and something, or put it in a directory
-  const auto lastSeparator = materialName.find_last_of("/\\");
-  const auto name = lastSeparator == std::string::npos
-                      ? materialName
-                      : materialName.substr(lastSeparator + 1);
-
-  return kdl::ci::str_is_prefix(name, "sky");
+  // the games name the sky texture "sky" and something, and might put it in a directory
+  return kdl::ci::str_is_prefix(
+    materialName.substr(materialName.find_last_of("/\\") + 1), "sky");
 }
 
 } // namespace tb::mdl

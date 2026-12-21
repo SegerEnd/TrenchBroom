@@ -343,20 +343,9 @@ void MapDocument::unloadPortalFile()
   portalFileWasUnloadedNotifier();
 }
 
-const mdl::LightmapPreview* MapDocument::lightmapPreview() const
+const LightingPreviewFile* MapDocument::lightingPreview() const
 {
-  return m_lightingPreviewFile ? &m_lightingPreviewFile->preview : nullptr;
-}
-
-std::filesystem::path MapDocument::lightingPreviewPath() const
-{
-  return m_lightingPreviewFile ? m_lightingPreviewFile->path : std::filesystem::path{};
-}
-
-std::optional<LightingPreviewSource> MapDocument::lightingPreviewSource() const
-{
-  return m_lightingPreviewFile ? std::optional{m_lightingPreviewFile->source}
-                               : std::nullopt;
+  return m_lightingPreviewFile ? &*m_lightingPreviewFile : nullptr;
 }
 
 void MapDocument::loadLightingPreview(std::filesystem::path path)
@@ -373,50 +362,35 @@ void MapDocument::loadLightingPreview(std::filesystem::path path)
 
   mdl::loadLightmapPreview(path) | kdl::transform([&](auto preview) {
     logger().info() << "Loaded lighting preview " << path;
-    showLightingPreview(std::move(preview), std::move(path), LightingPreviewSource::File);
+    setLightingPreview({std::move(preview), std::move(path)});
   }) | kdl::transform_error([&](auto e) {
     logger().error() << "Couldn't load lighting preview " << path << ": " << e.msg;
-    m_lightingPreviewFile = std::nullopt;
   });
 }
 
-void MapDocument::setLightingPreview(
-  mdl::LightmapPreview preview, std::filesystem::path path)
+void MapDocument::setLightingPreview(LightingPreviewFile lightingPreviewFile)
 {
-  showLightingPreview(std::move(preview), std::move(path), LightingPreviewSource::Bake);
-}
-
-void MapDocument::showLightingPreview(
-  mdl::LightmapPreview preview,
-  std::filesystem::path path,
-  const LightingPreviewSource source)
-{
-  if (preview.overflowSurfaceCount > 0)
+  if (const auto count = lightingPreviewFile.preview.overflowSurfaceCount; count > 0)
   {
-    logger().warn() << "The lighting preview holds more lightmaps than its atlas: "
-                    << preview.overflowSurfaceCount
+    logger().warn() << "The lighting preview has too many lightmaps: " << count
                     << " faces are shown at full brightness";
   }
 
-  m_lightingPreviewFile =
-    LightingPreviewFile{std::move(preview), std::move(path), source};
-  m_lightingPreviewStale = false;
+  m_lightingPreviewFile = std::move(lightingPreviewFile);
   lightingPreviewWasLoadedNotifier();
+}
+
+void MapDocument::setLightingPreviewStale()
+{
+  if (m_lightingPreviewFile)
+  {
+    m_lightingPreviewFile->stale = true;
+  }
 }
 
 bool MapDocument::isLightingPreviewLoaded() const
 {
   return m_lightingPreviewFile != std::nullopt;
-}
-
-bool MapDocument::isLightingPreviewStale() const
-{
-  return m_lightingPreviewStale;
-}
-
-void MapDocument::setLightingPreviewStale()
-{
-  m_lightingPreviewStale = true;
 }
 
 bool MapDocument::canReloadLightingPreview() const

@@ -96,13 +96,8 @@ struct LightmapPreview
 };
 
 /**
- * Indicates whether the given file can be loaded as a lightmap preview. Only checks the
- * file extension and the BSP header.
- */
-bool canLoadLightmapPreview(const std::filesystem::path& path, fs::Reader reader);
-
-/**
- * Indicates whether the file at the given path can be loaded as a lightmap preview.
+ * Indicates whether the file at the given path can be loaded as a lightmap preview. Only
+ * checks the file extension and the BSP header.
  */
 bool canLoadLightmapPreview(const std::filesystem::path& path);
 

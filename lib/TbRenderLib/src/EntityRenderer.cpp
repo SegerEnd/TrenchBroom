@@ -561,7 +561,7 @@ gl::AttrString EntityRenderer::entityString(const mdl::EntityNode& entityNode) c
   return str;
 }
 
-const Color& EntityRenderer::boundsColor(const mdl::EntityNode& entityNode) const
+Color EntityRenderer::boundsColor(const mdl::EntityNode& entityNode) const
 {
   const auto& entity = entityNode.entity();
 
@@ -573,11 +573,11 @@ const Color& EntityRenderer::boundsColor(const mdl::EntityNode& entityNode) cons
   {
     if (const auto color = mdl::lightColor(entity))
     {
-      if (const auto maxComponent = vm::get_abs_max_component(*color); maxComponent > 0.0f)
+      if (const auto maxComponent = vm::get_abs_max_component(*color);
+          maxComponent > 0.0f)
       {
         const auto hue = *color / maxComponent;
-        m_lightBoundsColor = Color{RgbaF{RgbF{hue.x(), hue.y(), hue.z()}, 1.0f}};
-        return m_lightBoundsColor;
+        return RgbaF{hue.x(), hue.y(), hue.z(), 1.0f};
       }
     }
   }

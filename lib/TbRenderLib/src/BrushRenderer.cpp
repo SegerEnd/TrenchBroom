@@ -442,7 +442,7 @@ void BrushRenderer::renderTransparent(
     {
       validate();
     }
-    if (renderContext.showTransparentFaces())
+    if (renderContext.showFaces())
     {
       renderTransparentFaces(renderBatch);
     }

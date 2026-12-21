@@ -22,12 +22,11 @@
 #include <QAbstractTableModel>
 #include <QColor>
 
-#include <optional>
-
 #include "kd/flat_map.h"
 #include "kd/reflection_decl.h"
 
 #include <iosfwd>
+#include <optional>
 #include <string>
 #include <vector>
 

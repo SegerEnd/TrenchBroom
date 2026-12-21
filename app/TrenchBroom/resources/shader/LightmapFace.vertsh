@@ -22,6 +22,8 @@
 uniform vec2 MaterialSize;
 uniform vec3 CameraPosition;
 
+attribute vec2 lightmapUv;
+
 varying vec3 modelCoordinates;
 varying vec3 modelNormal;
 varying vec3 viewVector;
@@ -32,7 +34,7 @@ void main(void)
 
   // the compiled map stores material coordinates in texels
   gl_TexCoord[0] = vec4(gl_MultiTexCoord0.st / MaterialSize, 0.0, 1.0);
-  gl_TexCoord[1] = gl_MultiTexCoord1;
+  gl_TexCoord[1] = vec4(lightmapUv, 0.0, 1.0);
 
   // the grid is drawn across these, as it is on the faces of the editor
   modelCoordinates = gl_Vertex.xyz;
