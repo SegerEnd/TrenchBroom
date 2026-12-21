@@ -49,6 +49,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/DrawShapeToolExtensionPage.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/DrawShapeToolExtensionPages.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/DrawShapeToolPage.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/DropAnimation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ElidedLabel.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EmptyWidget.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EnableDisableTagCallback.cpp
@@ -239,6 +240,7 @@ target_sources(TbUiLib
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/DrawShapeToolExtensionPage.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/DrawShapeToolExtensionPages.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/DrawShapeToolPage.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/DropAnimation.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/ElidedLabel.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/EmptyWidget.h
     ${CMAKE_CURRENT_SOURCE_DIR}/include/ui/EnableDisableTagCallback.h

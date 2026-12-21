@@ -39,6 +39,7 @@
 #include "mdl/AssetManager.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
+#include "mdl/CommandProcessor.h"
 #include "mdl/EditorContext.h"
 #include "mdl/EntityDefinition.h"
 #include "mdl/EntityDefinitionGroup.h"
@@ -57,6 +58,7 @@
 #include "mdl/LuxelGrid.h"
 #include "mdl/Map.h"
 #include "mdl/Map_Brushes.h"
+#include "mdl/Map_Drop.h"
 #include "mdl/Map_Entities.h"
 #include "mdl/Map_Geometry.h"
 #include "mdl/Map_Groups.h"
@@ -84,6 +86,7 @@
 #include "ui/ActionManager.h"
 #include "ui/AnimationManager.h"
 #include "ui/AppController.h"
+#include "ui/DropAnimation.h"
 #include "ui/EnableDisableTagCallback.h"
 #include "ui/FlashSelectionAnimation.h"
 #include "ui/GlQt.h"
@@ -558,6 +561,23 @@ void MapViewBase::flip(const vm::direction direction)
 }
 
 bool MapViewBase::canFlip() const
+{
+  const auto& map = m_document.map();
+  return !m_toolBox.anyModalToolActive() && map.selection().hasNodes();
+}
+
+void MapViewBase::dropObjects()
+{
+  auto& map = m_document.map();
+  // the fall must not mix with a mouse drag
+  if (canDropObjects() && !map.commandProcessor().isTransactionActive())
+  {
+    m_animationManager->runAnimation(
+      std::make_unique<DropAnimation>(map, mdl::simulateDrop(map)), true);
+  }
+}
+
+bool MapViewBase::canDropObjects() const
 {
   const auto& map = m_document.map();
   return !m_toolBox.anyModalToolActive() && map.selection().hasNodes();

@@ -21,6 +21,8 @@
 
 #include "mdl/ObjectDrop.h"
 
+#include <vector>
+
 namespace tb::mdl
 {
 class Map;
@@ -30,5 +32,24 @@ class Map;
  * are visible and not selected, except for transparent ones such as triggers or liquids.
  */
 DropObstacles collectDropObstacles(const Map& map);
+
+/**
+ * Lets the selected objects fall until they come to rest on the objects around them and
+ * on each other. A group and the brushes of a brush entity fall as one object. Entities
+ * only tip over if their properties can store such a rotation.
+ *
+ * Returns every frame of the fall without changing the map. Objects that find no ground
+ * don't move.
+ */
+std::vector<DropFrame> simulateDrop(const Map& map);
+
+/**
+ * Moves the selected objects to where they are in the given frame of their fall. Returns
+ * false if no object has moved.
+ */
+bool applyDropFrame(Map& map, const DropFrame& frame);
+
+/** Moves the selected objects to where they are at the end of their fall. */
+bool dropSelection(Map& map);
 
 } // namespace tb::mdl

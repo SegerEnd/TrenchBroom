@@ -1169,6 +1169,16 @@ void ActionManager::createEditMenu()
       return context.hasDocument() && context.mapWindow().canMoveSelectedObjects();
     },
   }));
+  transformMenu.addItem(addAction(Action{
+    std::filesystem::path{"Menu/Edit/Drop objects"},
+    "Drop to Ground",
+    ActionContext::AnyView | ActionContext::NodeSelection | ActionContext::AnyOrNoTool,
+    KeySequence{"End"},
+    [](auto& context) { context.mapView().dropObjects(); },
+    [](const auto& context) {
+      return context.hasDocument() && context.mapView().canDropObjects();
+    },
+  }));
 
   auto& csgMenu = editMenu.addMenu("CSG");
   csgMenu.addItem(addAction(Action{

@@ -205,6 +205,9 @@ public: // move, rotate, flip actions
   bool canFlip() const;
   virtual size_t flipAxis(vm::direction direction) const = 0;
 
+  void dropObjects();
+  bool canDropObjects() const;
+
 public: // UV actions
   enum class UvActionMode
   {

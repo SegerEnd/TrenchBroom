@@ -648,6 +648,17 @@ Note that the meaning of the keyboard shortcuts depends on the viewport in which
 
 To move objects by a specified offset, select #menu(Menu/Edit/Move objects) to bring up a window where you can enter a vector. Click "OK" and the currently selected objects will be moved by that vector.
 
+### Dropping Objects {#dropping_objects}
+
+Choose #menu(Menu/Edit/Drop objects) to let the selected objects fall until they come to rest. They land on the objects around them and on each other, and they tip over or slide off if they aren't supported well. For example, you can place a few crates above each other at odd angles and drop them to get a natural looking pile. Press any key, click or scroll to skip to the end of the fall.
+
+- Every selected object falls by itself, but a group or a brush entity falls as one object. To keep several objects together, [group](#groups) them first.
+- Point entities fall with the shape of their model. They only tip over if they have an "angles" or "mangle" property or if their entity definition declares one. All others fall straight down. In Quake, that includes the monsters and items, but in Half-Life, a monster can tip over on a slope. If you don't want that, turn off the checkbox of the [rotate tool](#rotating_objects) that updates the angle properties.
+- Objects land on everything that is visible, except for brushes with a transparent tag, such as triggers, clip brushes, and liquids.
+- If there is nothing below an object, it stays where it is.
+
+An object that lands flat stays on the grid. An object that has tipped over usually doesn't, so consider making such brushes part of a `func_detail` entity in Quake.
+
 ### Rotating Objects {#rotating_objects}
 
 The easiest way to rotate objects in TrenchBroom is to use the following keyboard shortcuts:
@@ -859,7 +870,7 @@ The outside of the pieces keeps the materials of the brush, and the cuts between
 - **Drop** lets the pieces fall. Click or drag the slider at any time to stop the playback and pick a moment of the fall.
 - **Settle** shows where the pieces end up right away, without playing the fall.
 
-The pieces collide with everything that is visible, except for brushes that have a transparent tag, such as triggers, clip brushes, and liquids.
+The pieces collide with everything that is visible, except for brushes that have a transparent tag, such as triggers, clip brushes, and liquids. To let objects fall without using this tool, see [Dropping Objects](#dropping_objects).
 
 Hit #action(Controls/Map view/Perform shatter) to replace the selected brushes with the pieces. Hitting #action(Controls/Map view/Cancel) undoes the fall, then removes the impact, and then deactivates the tool.
 
