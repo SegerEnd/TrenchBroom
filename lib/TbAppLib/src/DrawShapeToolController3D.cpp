@@ -119,7 +119,10 @@ public:
     return DragStatus::Deny;
   }
 
-  void end(const InputState&, const DragState&) override { m_tool.createBrushes(); }
+  void end(const InputState&, const DragState&) override
+  {
+    m_tool.createBrushes(m_tool.groupNameForCreatedBrushes());
+  }
 
   void cancel(const DragState&) override { m_tool.cancel(); }
 
@@ -243,7 +246,7 @@ const Tool& DrawShapeToolController3D::tool() const
   return m_tool;
 }
 
-std::unique_ptr<GestureTracker> DrawShapeToolController3D::acceptMouseDrag(
+std::unique_ptr<GestureTracker> DrawShapeToolController3D::doAcceptMouseDrag(
   const InputState& inputState)
 {
   using namespace mdl::HitFilters;

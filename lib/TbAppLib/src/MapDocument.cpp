@@ -21,8 +21,6 @@
 
 #include "base/LoggingHub.h"
 #include "base/PreferenceManager.h"
-#include "fs/DiskIO.h"
-#include "gl/MaterialManager.h"
 #include "gl/ResourceManager.h"
 #include "mdl/Autosaver.h"
 #include "mdl/CommandProcessor.h"
@@ -33,6 +31,7 @@
 #include "mdl/LinkedGroupUtils.h"
 #include "mdl/LoadMaterialCollections.h"
 #include "mdl/Map.h"
+#include "mdl/MaterialManager.h"
 #include "mdl/NodeReader.h"
 #include "mdl/NodeWriter.h"
 #include "mdl/PortalFile.h"
@@ -44,6 +43,7 @@
 #include "render/MapRenderer.h"
 
 #include "kd/contracts.h"
+#include "kd/filesystem_utils.h"
 #include "kd/result.h"
 #include "kd/task_manager.h"
 
@@ -249,7 +249,7 @@ void MapDocument::loadPointFile(std::filesystem::path path)
     unloadPointFile();
   }
 
-  fs::Disk::withInputStream(path, [&](auto& stream) {
+  kdl::with_istream(path, [&](auto& stream) {
     return mdl::loadPointFile(stream) | kdl::transform([&](auto trace) {
              logger().info() << "Loaded point file " << path;
              m_pointFile = PointFile{std::move(trace), std::move(path)};
@@ -304,7 +304,7 @@ void MapDocument::loadPortalFile(std::filesystem::path path)
     unloadPortalFile();
   }
 
-  fs::Disk::withInputStream(path, [&](auto& stream) {
+  kdl::with_istream(path, [&](auto& stream) {
     return mdl::loadPortalFile(stream) | kdl::transform([&](auto portalFile) {
              logger().info() << "Loaded portal file " << path;
              m_portalFile = {std::move(portalFile), std::move(path)};
@@ -490,18 +490,11 @@ void MapDocument::connectMapObservers()
     m_map->nodeLockingDidChangeNotifier.connect(nodeLockingDidChangeNotifier);
   m_notifierConnection += m_map->groupWasOpenedNotifier.connect(groupWasOpenedNotifier);
   m_notifierConnection += m_map->groupWasClosedNotifier.connect(groupWasClosedNotifier);
-  m_notifierConnection += m_map->materialCollectionsWillChangeNotifier.connect(
-    materialCollectionsWillChangeNotifier);
-  m_notifierConnection += m_map->materialCollectionsDidChangeNotifier.connect(
-    materialCollectionsDidChangeNotifier);
+  m_notifierConnection +=
+    m_map->assetsWillChangeNotifier.connect(assetsWillChangeNotifier);
+  m_notifierConnection += m_map->assetsDidChangeNotifier.connect(assetsDidChangeNotifier);
   m_notifierConnection += m_map->materialUsageCountsDidChangeNotifier.connect(
     materialUsageCountsDidChangeNotifier);
-  m_notifierConnection += m_map->entityDefinitionsWillChangeNotifier.connect(
-    entityDefinitionsWillChangeNotifier);
-  m_notifierConnection +=
-    m_map->entityDefinitionsDidChangeNotifier.connect(entityDefinitionsDidChangeNotifier);
-  m_notifierConnection += m_map->modsWillChangeNotifier.connect(modsWillChangeNotifier);
-  m_notifierConnection += m_map->modsDidChangeNotifier.connect(modsDidChangeNotifier);
   m_notifierConnection +=
     m_map->triggerVisualEffectNotifier.connect(triggerVisualEffectNotifier);
 

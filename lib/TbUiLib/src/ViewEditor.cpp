@@ -28,6 +28,7 @@
 #include <QScrollArea>
 
 #include "base/PreferenceManager.h"
+#include "mdl/AssetManager.h"
 #include "mdl/EditorContext.h"
 #include "mdl/EntityDefinition.h"
 #include "mdl/EntityDefinitionGroup.h"
@@ -35,6 +36,7 @@
 #include "mdl/Map.h"
 #include "mdl/MapFormat.h"
 #include "mdl/Tag.h"
+#include "mdl/TagManager.h"
 #include "mdl/TagType.h"
 #include "mdl/WorldNode.h"
 #include "prefs/Preferences.h"
@@ -259,8 +261,8 @@ void ViewEditor::connectObservers()
 
   m_notifierConnection += m_document.editorContextDidChangeNotifier.connect(
     this, &ViewEditor::editorContextDidChange);
-  m_notifierConnection += m_document.entityDefinitionsDidChangeNotifier.connect(
-    this, &ViewEditor::entityDefinitionsDidChange);
+  m_notifierConnection +=
+    m_document.assetsDidChangeNotifier.connect(this, &ViewEditor::assetsDidChange);
 
   auto& prefs = PreferenceManager::instance();
   m_notifierConnection +=
@@ -278,7 +280,7 @@ void ViewEditor::editorContextDidChange()
   refreshGui();
 }
 
-void ViewEditor::entityDefinitionsDidChange()
+void ViewEditor::assetsDidChange()
 {
   createGui();
   refreshGui();
@@ -323,7 +325,7 @@ QWidget* ViewEditor::createEntityDefinitionsPanel(QWidget* parent)
   auto* panel = new TitledPanel{"Entity Definitions", parent, false};
 
   auto& map = m_document.map();
-  auto& entityDefinitionManager = map.entityDefinitionManager();
+  auto& entityDefinitionManager = map.assetManager().entityDefinitionManager();
   auto& editorContext = map.editorContext();
 
   m_entityDefinitionCheckBoxList =
@@ -450,7 +452,7 @@ void ViewEditor::createTagFilter(QWidget* parent)
   m_tagCheckBoxes.clear();
 
   const auto& map = m_document.map();
-  if (const auto& tags = map.smartTags(); !tags.empty())
+  if (const auto& tags = map.tagManager().smartTags(); !tags.empty())
   {
     createTagFilter(parent, tags);
   }

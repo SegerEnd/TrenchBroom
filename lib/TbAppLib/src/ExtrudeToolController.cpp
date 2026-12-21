@@ -26,9 +26,9 @@
 #include "gl/VertexType.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushFaceHandle.h"
+#include "mdl/BrushGeometry.h"
 #include "mdl/Grid.h"
 #include "mdl/PickResult.h"
-#include "mdl/Polyhedron.h"
 #include "prefs/Preferences.h"
 #include "render/EdgeRenderer.h"
 #include "render/RenderContext.h"
@@ -627,7 +627,7 @@ auto createStampDragTracker(
 }
 } // namespace
 
-std::unique_ptr<GestureTracker> ExtrudeToolController::acceptMouseDrag(
+std::unique_ptr<GestureTracker> ExtrudeToolController::doAcceptMouseDrag(
   const InputState& inputState)
 {
   using namespace mdl::HitFilters;

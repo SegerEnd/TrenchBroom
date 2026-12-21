@@ -18,8 +18,6 @@
  DEALINGS IN THE SOFTWARE.
 */
 
-#include "test_utils.h"
-
 #include "kd/vector_utils.h"
 
 #include <memory>
@@ -178,27 +176,6 @@ TEST_CASE("vector_utils")
     const auto vd = std::vector<derived*>{d1.get(), d2.get()};
 
     CHECK(vec_static_cast<base*>(vd) == std::vector<base*>{d1.get(), d2.get()});
-  }
-
-  SECTION("vec_contains")
-  {
-    using vec = std::vector<int>;
-
-    CHECK(!vec_contains(vec{}, 1));
-    CHECK(!vec_contains(vec{2}, 1));
-    CHECK(vec_contains(vec{1}, 1));
-    CHECK(vec_contains(vec{1, 2, 3}, 1));
-    CHECK(vec_contains(vec{1, 2, 3}, 2));
-    CHECK(vec_contains(vec{1, 2, 3}, 3));
-    CHECK(!vec_contains(vec{1, 2, 3}, 4));
-
-    CHECK(!vec_contains(vec{}, [](const auto& i) { return i == 1; }));
-    CHECK(!vec_contains(vec{2}, [](const auto& i) { return i == 1; }));
-    CHECK(vec_contains(vec{1}, [](const auto& i) { return i == 1; }));
-    CHECK(vec_contains(vec{1, 2, 3}, [](const auto& i) { return i == 1; }));
-    CHECK(vec_contains(vec{1, 2, 3}, [](const auto& i) { return i == 2; }));
-    CHECK(vec_contains(vec{1, 2, 3}, [](const auto& i) { return i == 3; }));
-    CHECK(!vec_contains(vec{1, 2, 3}, [](const auto& i) { return i == 4; }));
   }
 
   SECTION("vec_push_back")
@@ -418,24 +395,6 @@ TEST_CASE("vector_utils")
     vec_clear_to_zero(v);
     CHECK(v.empty());
     CHECK(v.capacity() == 0u);
-  }
-
-  SECTION("vec_clear_and_delete")
-  {
-    bool d1 = false;
-    bool d2 = false;
-    bool d3 = false;
-    auto v = std::vector<deletable*>({
-      new deletable(d1),
-      new deletable(d2),
-      new deletable(d3),
-    });
-
-    vec_clear_and_delete(v);
-    CHECK(v.empty());
-    CHECK(d1);
-    CHECK(d2);
-    CHECK(d3);
   }
 }
 

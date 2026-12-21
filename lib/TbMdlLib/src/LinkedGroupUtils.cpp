@@ -26,9 +26,11 @@
 #include "mdl/NodeQueries.h"
 
 #include "kd/contracts.h"
+#include "kd/flat_set.h"
 #include "kd/overload.h"
 #include "kd/ranges/chunk_by_view.h"
 #include "kd/ranges/concat_view.h"
+#include "kd/ranges/raw_pointers_view.h"
 #include "kd/ranges/to.h"
 #include "kd/ranges/zip_transform_view.h"
 #include "kd/result.h"
@@ -37,6 +39,7 @@
 #include "kd/vector_utils.h"
 
 #include <algorithm>
+#include <ranges>
 #include <string_view>
 #include <unordered_map>
 
@@ -111,11 +114,11 @@ std::vector<GroupNode*> collectContainingGroups(Node& node)
 {
   auto result = std::vector<GroupNode*>{};
 
-  auto* currentNode = findContainingGroup(&node);
+  auto* currentNode = findContainingGroup(node);
   while (currentNode)
   {
     result.push_back(currentNode);
-    currentNode = findContainingGroup(currentNode);
+    currentNode = findContainingGroup(*currentNode);
   }
 
   return result;
@@ -125,8 +128,8 @@ std::vector<GroupNode*> collectContainingGroups(Node& node)
 SelectionResult nodeSelectionWithLinkedGroupConstraints(
   WorldNode& world, const std::vector<Node*>& nodes)
 {
-  auto groupsToLock = kdl::vector_set<GroupNode*>{};
-  auto groupsToKeepUnlocked = kdl::vector_set<GroupNode*>{};
+  auto groupsToLock = kdl::flat_set<GroupNode*>{};
+  auto groupsToKeepUnlocked = kdl::flat_set<GroupNode*>{};
 
   // collects subset of `nodes` which pass the constraints
   auto nodesToSelect = std::vector<Node*>{};
@@ -177,23 +180,21 @@ SelectionResult nodeSelectionWithLinkedGroupConstraints(
     nodesToSelect.push_back(node);
   }
 
-  return {nodesToSelect, groupsToLock.release_data()};
+  return {nodesToSelect, groupsToLock.extract()};
 }
 
 FaceSelectionResult faceSelectionWithLinkedGroupConstraints(
   WorldNode& world, const std::vector<BrushFaceHandle>& faces)
 {
-  const auto nodes = faces
-                     | std::views::transform([](auto handle) { return handle.node(); })
-                     | kdl::ranges::to<std::vector<Node*>>();
+  const auto nodes = kdl::vec_static_cast<Node*>(toNodes(faces));
   auto constrainedNodes = nodeSelectionWithLinkedGroupConstraints(world, nodes);
 
-  const auto nodesToSelect = kdl::vector_set<Node*>{constrainedNodes.nodesToSelect};
+  const auto nodesToSelect = kdl::flat_set<Node*>{constrainedNodes.nodesToSelect};
 
   auto facesToSelect = std::vector<BrushFaceHandle>{};
   for (const auto& handle : faces)
   {
-    if (nodesToSelect.count(handle.node()) != 0)
+    if (nodesToSelect.count(&handle.node()) != 0)
     {
       facesToSelect.push_back(handle);
     }
@@ -253,7 +254,7 @@ Result<std::unique_ptr<Node>> cloneAndTransformRecursive(
          | kdl::fold | kdl::transform([&](auto childClones) {
              for (auto& childClone : childClones)
              {
-               clone->addChild(childClone.release());
+               clone->addChild(std::move(childClone));
              }
 
              return std::move(clone);
@@ -336,7 +337,8 @@ Result<std::vector<std::unique_ptr<Node>>> cloneAndTransformChildren(
            });
 }
 
-auto makeLinkIdToNodeMap(const std::vector<Node*>& nodes)
+template <std::ranges::range R>
+auto makeLinkIdToNodeMap(R&& nodes)
 {
   auto result = std::unordered_map<std::string_view, const Node*>{};
   Node::visitAll(
@@ -591,7 +593,7 @@ Result<void> visitChildrenPerPosition(
   }
 
   return kdl::views::zip_transform(
-           [&](auto& sourceChild, auto& targetChild) {
+           [&](auto* sourceChild, auto* targetChild) {
              return visitNodesPerPosition(
                *sourceChild, *targetChild, f, recursionMode, depth);
            },
@@ -748,12 +750,13 @@ std::vector<Error> copyAndSetLinkIds(
 }
 
 std::vector<Error> copyAndSetLinkIdsBeforeAddingNodes(
-  const std::map<Node*, std::vector<Node*>>& nodesToAdd, WorldNode& worldNode)
+  const kdl::flat_map<Node*, std::vector<std::unique_ptr<Node>>>& nodesToAdd,
+  WorldNode& worldNode)
 {
   // Recursively collect all groups to add
   const auto groupsToAdd = kdl::vec_sort(
     collectGroups(
-      nodesToAdd | std::views::values | std::views::join
+      nodesToAdd | std::views::values | std::views::join | kdl::views::raw_pointers
       | kdl::ranges::to<std::vector>()),
     compareGroupNodesByLinkId);
 

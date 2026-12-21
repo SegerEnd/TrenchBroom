@@ -28,6 +28,7 @@
 #include "ui/DrawShapeToolParameters.h"
 #include "ui/MapDocument.h"
 
+#include "kd/ranges/concat_view.h"
 #include "kd/ranges/to.h"
 #include "kd/result_fold.h"
 
@@ -74,6 +75,8 @@ std::unique_ptr<DrawShapeToolExtension> createExtension(
     return std::make_unique<DrawShapeToolUvSphereExtension>(document);
   case DrawShapeToolExtensionKind::IcoSphere:
     return std::make_unique<DrawShapeToolIcoSphereExtension>(document);
+  case DrawShapeToolExtensionKind::Rock:
+    return std::make_unique<DrawShapeToolRockExtension>(document);
   }
 
   return nullptr;
@@ -346,12 +349,72 @@ Result<std::vector<mdl::Brush>> DrawShapeToolArchExtension::createBrushes(
     map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes,
     map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes};
 
-  return builder.createArch(
+  const auto materialName = map.currentMaterialName();
+  const auto thickness = parameters.thickness();
+  const auto& circleShape = parameters.circleShape();
+  const auto axis = parameters.axis();
+
+  return builder.createArch(bounds, thickness, circleShape, axis, materialName)
+         | kdl::and_then([&](auto archBrushes) -> Result<std::vector<mdl::Brush>> {
+             if (!parameters.createSpandrel())
+             {
+               return archBrushes;
+             }
+
+             return builder.createSpandrelForArch(
+                      bounds, thickness, circleShape, axis, materialName)
+                    | kdl::transform([&](const auto& spandrelBrushes) {
+                        return kdl::views::concat(archBrushes, spandrelBrushes)
+                               | kdl::ranges::to<std::vector>();
+                      });
+           });
+}
+
+DrawShapeToolRockExtension::DrawShapeToolRockExtension(MapDocument& document)
+  : DrawShapeToolExtension{document}
+{
+}
+
+const std::string& DrawShapeToolRockExtension::name() const
+{
+  static const auto name = std::string{"Rock"};
+  return name;
+}
+
+const std::filesystem::path& DrawShapeToolRockExtension::iconPath() const
+{
+  static const auto path = std::filesystem::path{"ShapeTool_Rock.svg"};
+  return path;
+}
+
+Result<std::vector<mdl::Brush>> DrawShapeToolRockExtension::createBrushes(
+  const vm::bbox3d& bounds, const DrawShapeToolParameters& parameters) const
+{
+  auto& map = m_document.map();
+
+  const auto builder = mdl::BrushBuilder{
+    map.worldNode().mapFormat(),
+    map.worldBounds(),
+    map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes,
+    map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes};
+
+  return builder.createRockFormation(
     bounds,
-    parameters.thickness(),
-    parameters.circleShape(),
-    parameters.axis(),
+    parameters.rockType(),
+    parameters.rockDetail(),
+    parameters.rockSeed(),
     map.currentMaterialName());
+}
+
+void DrawShapeToolRockExtension::brushesWereCreated(
+  DrawShapeToolParameters& parameters) const
+{
+  if (parameters.incrementRockSeed())
+  {
+    const auto rockSeed = parameters.rockSeed();
+    parameters.setRockSeed(
+      rockSeed < DrawShapeToolParameters::MaxRockSeed ? rockSeed + 1 : 0);
+  }
 }
 
 std::vector<std::unique_ptr<DrawShapeToolExtension>> createDrawShapeToolExtensions(

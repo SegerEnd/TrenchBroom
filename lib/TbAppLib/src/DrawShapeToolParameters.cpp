@@ -19,6 +19,8 @@
 
 #include "ui/DrawShapeToolParameters.h"
 
+#include "kd/contracts.h"
+
 namespace tb::ui
 {
 
@@ -78,6 +80,20 @@ void DrawShapeToolParameters::setThickness(const double thickness)
   }
 }
 
+bool DrawShapeToolParameters::createSpandrel() const
+{
+  return m_createSpandrel;
+}
+
+void DrawShapeToolParameters::setCreateSpandrel(const bool createSpandrel)
+{
+  if (createSpandrel != m_createSpandrel)
+  {
+    m_createSpandrel = createSpandrel;
+    parametersDidChangeNotifier();
+  }
+}
+
 size_t DrawShapeToolParameters::numRings() const
 {
   return m_numRings;
@@ -130,6 +146,64 @@ void DrawShapeToolParameters::setStairDirection(const StairDirection stairDirect
   if (stairDirection != m_stairDirection)
   {
     m_stairDirection = stairDirection;
+    parametersDidChangeNotifier();
+  }
+}
+
+mdl::RockType DrawShapeToolParameters::rockType() const
+{
+  return m_rockType;
+}
+
+void DrawShapeToolParameters::setRockType(const mdl::RockType rockType)
+{
+  if (rockType != m_rockType)
+  {
+    m_rockType = rockType;
+    parametersDidChangeNotifier();
+  }
+}
+
+double DrawShapeToolParameters::rockDetail() const
+{
+  return m_rockDetail;
+}
+
+void DrawShapeToolParameters::setRockDetail(const double rockDetail)
+{
+  if (rockDetail != m_rockDetail)
+  {
+    m_rockDetail = rockDetail;
+    parametersDidChangeNotifier();
+  }
+}
+
+uint32_t DrawShapeToolParameters::rockSeed() const
+{
+  return m_rockSeed;
+}
+
+void DrawShapeToolParameters::setRockSeed(const uint32_t rockSeed)
+{
+  contract_pre(rockSeed <= MaxRockSeed);
+
+  if (rockSeed != m_rockSeed)
+  {
+    m_rockSeed = rockSeed;
+    parametersDidChangeNotifier();
+  }
+}
+
+bool DrawShapeToolParameters::incrementRockSeed() const
+{
+  return m_incrementRockSeed;
+}
+
+void DrawShapeToolParameters::setIncrementRockSeed(const bool incrementRockSeed)
+{
+  if (incrementRockSeed != m_incrementRockSeed)
+  {
+    m_incrementRockSeed = incrementRockSeed;
     parametersDidChangeNotifier();
   }
 }

@@ -28,6 +28,8 @@
 #include "render/EdgeRenderer.h"
 #include "render/FaceRenderer.h"
 
+#include "vm/vec.h"
+
 #include <memory>
 #include <tuple>
 #include <unordered_map>
@@ -143,6 +145,18 @@ private:
 
   struct FaceBatch;
 
+  /**
+   * A (brush, material) group of transparent face indices, plus a world-space position
+   * used to sort this group against every other transparent group by distance to the
+   * camera. See FaceRenderer's sorted-draw mode.
+   */
+  struct TransparentFaceIndicesKey
+  {
+    const gl::Material* material;
+    AllocationTracker::Block* block;
+    vm::vec3f sortPosition;
+  };
+
   struct BrushInfo
   {
     AllocationTracker::Block* vertexHolderKey;
@@ -150,8 +164,7 @@ private:
     FaceBatch* faceBatch = nullptr;
     std::vector<std::pair<const gl::Material*, AllocationTracker::Block*>>
       opaqueFaceIndicesKeys;
-    std::vector<std::pair<const gl::Material*, AllocationTracker::Block*>>
-      transparentFaceIndicesKeys;
+    std::vector<TransparentFaceIndicesKey> transparentFaceIndicesKeys;
   };
   /**
    * Tracks all brushes that are stored in the VBO, with the information necessary to
@@ -163,7 +176,7 @@ private:
    * If a brush is in the VBO, it's always valid.
    * If a brush is valid, it might not be in the VBO if it was hidden by the Filter.
    *
-   * Do not attempt to use vector_set here, it turns out to be slower.
+   * Do not attempt to use a sorted vector here, it turns out to be slower.
    */
   std::unordered_set<const mdl::BrushNode*> m_allBrushes;
   std::unordered_set<const mdl::BrushNode*> m_invalidBrushes;
@@ -175,22 +188,23 @@ private:
     std::unordered_map<const gl::Material*, std::shared_ptr<BrushIndexArray>>;
 
   /**
-   * The faces which the light compiler samples on one and the same luxel grid. Faces are
-   * batched by grid so that it can stay a shader uniform, since it varies within a
-   * material but not within a batch.
+   * The opaque faces which the light compiler samples on one and the same luxel grid.
+   * Faces are batched by grid so that it can stay a shader uniform, since it varies
+   * within a material but not within a batch. Transparent faces are not batched, because
+   * they must all be sorted against each other; see TransparentDrawItem.
    */
   struct FaceBatch
   {
     mdl::LuxelGrid luxelGrid;
     std::shared_ptr<MaterialToBrushIndicesMap> opaqueFaces =
       std::make_shared<MaterialToBrushIndicesMap>();
-    std::shared_ptr<MaterialToBrushIndicesMap> transparentFaces =
-      std::make_shared<MaterialToBrushIndicesMap>();
     FaceRenderer opaqueRenderer;
-    FaceRenderer transparentRenderer;
   };
 
   std::vector<std::unique_ptr<FaceBatch>> m_faceBatches;
+
+  std::shared_ptr<MaterialToBrushIndicesMap> m_transparentFaces;
+  FaceRenderer m_transparentFaceRenderer;
 
   IndexedEdgeRenderer m_edgeRenderer;
 
@@ -232,9 +246,9 @@ public:
    * Until a brush is invalidated, we don't re-evaluate the Filter, and don't check the
    * Brush object for modification.
    *
-   * Additionally, calling `invalidate()` guarantees the m_brushInfo map and the face maps
-   * of every batch will be empty, so the BrushRenderer will not have any lingering
-   * Material* pointers.
+   * Additionally, calling `invalidate()` guarantees the m_brushInfo, m_transparentFaces
+   * and opaque face maps of every batch will be empty, so the BrushRenderer will not have
+   * any lingering Material* pointers.
    */
   void invalidate();
   void invalidateMaterials(const std::vector<const gl::Material*>& materials);
@@ -327,10 +341,19 @@ public:
 
 private:
   bool shouldDrawFaceInTransparentPass(
-    const mdl::BrushNode& brushNode, const mdl::BrushFace& face) const;
+    const mdl::BrushNode& brushNode,
+    const mdl::BrushFace& face,
+    const gl::Material* material) const;
   void validateBrush(const mdl::BrushNode& brushNode);
   /** The batch holding the faces sampled on the given luxel grid, adding it if new. */
   FaceBatch& faceBatchFor(const mdl::LuxelGrid& luxelGrid);
+
+  /**
+   * Flattens every live transparent (brush, material) group across m_brushInfo into a
+   * single list for FaceRenderer's sorted-draw mode. Only needs recomputing when brush
+   * geometry changes (i.e. here, after validate()), not every frame.
+   */
+  std::shared_ptr<std::vector<TransparentDrawItem>> collectTransparentDrawItems() const;
 
 public:
   /**

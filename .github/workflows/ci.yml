@@ -8,19 +8,27 @@ on:
   pull_request:
 
 permissions:
-  packages: write
   contents: write
   actions: write
 
 jobs:
+  # On PRs, these jobs are skipped until the workflow is re-run. Comment "@bot runci" on the PR
+  # to re-run it, see pr-bot.yml.
   linux:
+    if: ${{ github.event_name != 'pull_request' || github.run_attempt > 1 }}
     uses: ./.github/workflows/ci-linux.yml
     secrets: inherit
+    permissions:
+      contents: write
+      actions: write
+      packages: write
 
   macos:
+    if: ${{ github.event_name != 'pull_request' || github.run_attempt > 1 }}
     uses: ./.github/workflows/ci-macos.yml
     secrets: inherit
 
   windows:
+    if: ${{ github.event_name != 'pull_request' || github.run_attempt > 1 }}
     uses: ./.github/workflows/ci-windows.yml
     secrets: inherit

@@ -33,7 +33,7 @@ TextureBuffer::TextureBuffer() = default;
  * Note, buffer is created defult-initialized (i.e., uninitialized) on purpose.
  */
 TextureBuffer::TextureBuffer(const size_t size)
-  : m_buffer{new unsigned char[size]}
+  : m_buffer{std::make_unique_for_overwrite<unsigned char[]>(size)}
   , m_size{size}
 {
 }
@@ -51,6 +51,11 @@ unsigned char* TextureBuffer::data()
 size_t TextureBuffer::size() const
 {
   return m_size;
+}
+
+bool operator==(const TextureBuffer& lhs, const TextureBuffer& rhs)
+{
+  return lhs.data() == rhs.data();
 }
 
 std::ostream& operator<<(std::ostream& lhs, const TextureBuffer& rhs)

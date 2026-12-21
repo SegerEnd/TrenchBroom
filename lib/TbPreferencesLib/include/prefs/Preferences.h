@@ -98,11 +98,6 @@ inline auto DefaultGroupColor =
 inline auto LinkedGroupColor =
   Preference<Color>{"render/Colors/Linked Groups", RgbF{1.0f, 0.35f, 0.87f}};
 
-inline auto TutorialOverlayTextColor =
-  Preference<Color>{"render/Colors/Tutorial overlay text", RgbF{1.0f, 1.0f, 1.0f}};
-inline auto TutorialOverlayBackgroundColor = Preference<Color>{
-  "render/Colors/Tutorial overlay background", RgbaF{1.0f, 0.5f, 0.0f, 0.6f}};
-
 inline auto FaceColor = Preference<Color>{"render/Colors/Faces", RgbF{0.2f, 0.2f, 0.2f}};
 inline auto SelectedFaceColor =
   Preference<Color>{"render/Colors/Selected faces", RgbF{1.0f, 0.85f, 0.85f}};
@@ -221,6 +216,8 @@ inline auto EnableMSAA = Preference<bool>{"render/Enable multisampling", true};
 
 inline auto AlignmentLock = Preference<bool>{"Editor/Texture lock", true};
 inline auto UvLock = Preference<bool>{"Editor/UV lock", false};
+inline auto GroupBrushesCreatedByTools =
+  Preference<bool>{"Editor/Group brushes created by tools", true};
 
 inline auto RendererFontPath = Preference<std::filesystem::path>{
   "render/Font name", "fonts/SourceSansPro-Regular.otf"};

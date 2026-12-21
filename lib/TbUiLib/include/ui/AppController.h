@@ -31,6 +31,7 @@ class QMenu;
 class QNetworkAccessManager;
 class QOffscreenSurface;
 class QOpenGLContext;
+class QTemporaryFile;
 class QTimer;
 
 namespace kdl
@@ -91,18 +92,13 @@ private:
   std::unique_ptr<WelcomeWindow> m_welcomeWindow;
   std::unique_ptr<AboutDialog> m_aboutDialog;
 
+  QTemporaryFile* m_manualRedirectFile = nullptr;
+
 public:
   AppController(
     std::unique_ptr<kdl::task_manager> taskManager,
     std::unique_ptr<mdl::EnvironmentConfig> environmentConfig,
     std::unique_ptr<mdl::GameManager> gameManager);
-
-  static constexpr auto useSDI =
-#if defined(Q_OS_WIN)
-    true;
-#else
-    false;
-#endif
 
   static Result<std::unique_ptr<AppController>> create();
 
@@ -134,7 +130,7 @@ public:
 
   void showWelcomeWindow();
 
-  void showManual();
+  void showManual(const QString& fragment = "");
   void showPreferences();
   void showAboutDialog();
   void debugShowCrashReportDialog();

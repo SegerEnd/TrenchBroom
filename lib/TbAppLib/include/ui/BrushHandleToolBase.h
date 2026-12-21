@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include "base/Logger.h"
 #include "mdl/BrushBuilder.h"
 #include "mdl/BrushNode.h"
 #include "mdl/GameConfig.h" // IWYU pragma: keep
@@ -30,7 +31,12 @@
 #include "mdl/WorldNode.h" // IWYU pragma: keep
 #include "ui/NodeHandleToolBase.h"
 
+#include "kd/ranges/to.h"
 #include "kd/result.h"
+
+#include <memory>
+#include <ranges>
+#include <vector>
 
 namespace tb::ui
 {
@@ -67,7 +73,12 @@ public:
       map.worldBounds(),
       map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes,
       map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes};
-    builder.createBrush(polyhedron, map.currentMaterialName())
+    const auto sourceBrushes =
+      map.selection().brushes
+      | std::views::transform([](const auto* brushNode) { return &brushNode->brush(); })
+      | kdl::ranges::to<std::vector<const mdl::Brush*>>();
+
+    builder.createBrush(polyhedron, map.currentMaterialName(), sourceBrushes)
       | kdl::transform([&](auto b) {
           for (const auto* selectedBrushNode : map.selection().brushes)
           {
@@ -77,7 +88,7 @@ public:
           auto& newParent = parentForNodes(map, map.selection().nodes);
           auto transaction = mdl::Transaction{map, "CSG Convex Merge"};
           this->deselectAll();
-          if (addNodes(map, {{&newParent, {new mdl::BrushNode{std::move(b)}}}}).empty())
+          if (!addNode(map, newParent, std::make_unique<mdl::BrushNode>(std::move(b))))
           {
             transaction.cancel();
             return;

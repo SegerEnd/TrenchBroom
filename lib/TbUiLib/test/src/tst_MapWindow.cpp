@@ -19,6 +19,8 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QFileDialog>
+#include <QTimer>
 
 #include "TestEnvironment.h"
 #include "base/Result.h"
@@ -27,20 +29,50 @@
 #include "gl/ResourceManager.h"
 #include "gl/TestGl.h"
 #include "gl/TestUtils.h"
+#include "mdl/EnvironmentConfig.h"
 #include "mdl/GameConfigFixture.h"
 #include "mdl/Grid.h"
 #include "mdl/Map.h"
 #include "mdl/MapFormat.h"
 #include "ui/AppControllerFixture.h"
 #include "ui/CatchConfig.h"
+#include "ui/DisableNativeDialogs.h"
 #include "ui/MapDocument.h"
 #include "ui/MapDocumentFixture.h"
 #include "ui/MapWindow.h"
+#include "ui/QPathUtils.h"
+
+#include <filesystem>
+#include <optional>
 
 #include <catch2/catch_test_macros.hpp>
 
 namespace tb::ui
 {
+namespace
+{
+
+/**
+ * Shows the save dialog, cancels it and returns the path that was initially selected.
+ */
+std::optional<std::filesystem::path> initialSaveDialogPath(MapWindow& window)
+{
+  const auto disableNativeDialogs = DisableNativeDialogs{};
+
+  auto path = std::optional<std::filesystem::path>{};
+  QTimer::singleShot(0, &window, [&]() {
+    if (auto* dialog = window.findChild<QFileDialog*>())
+    {
+      path = pathFromQString(dialog->selectedFiles().value(0));
+      dialog->reject();
+    }
+  });
+
+  window.saveDocumentAs();
+  return path;
+}
+
+} // namespace
 
 // Simple resource type for testing resource processing
 struct TestResource
@@ -97,38 +129,36 @@ TEST_CASE("MapWindow")
     CHECK(gridChoice->currentData().toInt() == loadedGridSize);
   }
 
-  SECTION("canReloadMaterialCollections returns false when resources need processing")
+  SECTION("saveDocumentAs")
   {
-    using TestResourceT = gl::Resource<TestResource>;
+    SECTION("suggests the documents folder for a new map")
+    {
+      CHECK(
+        initialSaveDialogPath(window)
+        == appController.environmentConfig().documentsFolderPath / "unnamed.map");
+    }
 
-    // Verify initial state: no resources pending processing
-    REQUIRE(!appController.glManager().resourceManager().needsProcessing());
-    CHECK(window.canReloadMaterialCollections());
+    SECTION("suggests the current path for a saved map")
+    {
+      const auto path = getFixtureRoot() / "test/ui/MapDocument/emptyValveMap.map";
+      REQUIRE(window.document().load(
+        appController.environmentConfig(),
+        mdl::QuakeGameInfo,
+        mdl::MapFormat::Unknown,
+        vm::bbox3d{8192.0},
+        path));
 
-    // Add a resource that needs processing
-    auto testResource = std::make_shared<TestResourceT>(
-      []() { return Result<TestResource>{TestResource{}}; });
-    appController.glManager().resourceManager().addResource(testResource);
-
-    REQUIRE(appController.glManager().resourceManager().needsProcessing());
-    CHECK(!window.canReloadMaterialCollections());
-
-    // Process all resources synchronously
-    auto testGl = gl::TestGl{};
-    const auto processContext = gl::ProcessContext{testGl, [](auto, auto) {}};
-    gl::processResourcesSync(appController.glManager().resourceManager(), processContext);
-
-    REQUIRE(!appController.glManager().resourceManager().needsProcessing());
-    CHECK(window.canReloadMaterialCollections());
+      CHECK(initialSaveDialogPath(window) == path);
+    }
   }
 
-  SECTION("canReloadEntityDefinitions returns false when resources need processing")
+  SECTION("canReloadAssets returns false when resources need processing")
   {
     using TestResourceT = gl::Resource<TestResource>;
 
     // Verify initial state: no resources pending processing
     REQUIRE(!appController.glManager().resourceManager().needsProcessing());
-    CHECK(window.canReloadEntityDefinitions());
+    CHECK(window.canReloadAssets());
 
     // Add a resource that needs processing
     auto testResource = std::make_shared<TestResourceT>(
@@ -136,7 +166,7 @@ TEST_CASE("MapWindow")
     appController.glManager().resourceManager().addResource(testResource);
 
     REQUIRE(appController.glManager().resourceManager().needsProcessing());
-    CHECK(!window.canReloadEntityDefinitions());
+    CHECK(!window.canReloadAssets());
 
     // Process all resources synchronously
     auto testGl = gl::TestGl{};
@@ -144,7 +174,7 @@ TEST_CASE("MapWindow")
     gl::processResourcesSync(appController.glManager().resourceManager(), processContext);
 
     REQUIRE(!appController.glManager().resourceManager().needsProcessing());
-    CHECK(window.canReloadEntityDefinitions());
+    CHECK(window.canReloadAssets());
   }
 }
 

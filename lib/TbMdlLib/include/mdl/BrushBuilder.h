@@ -22,12 +22,14 @@
 #include "base/Result.h"
 #include "mdl/CircleShape.h"
 #include "mdl/Polyhedron3.h"
+#include "mdl/RockFormation.h"
 #include "mdl/SurfaceAttributes.h"
 #include "mdl/UvAttributes.h"
 
 #include "vm/bbox.h"
 #include "vm/util.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -119,6 +121,18 @@ public:
     vm::axis::type axis,
     const std::string& textureName) const;
 
+  /**
+   * Creates the spandrels of the arch that `createArch` creates for the same parameters,
+   * that is, the brushes that fill the gap between the outside of the arch and its
+   * bounds.
+   */
+  Result<std::vector<Brush>> createSpandrelForArch(
+    const vm::bbox3d& bounds,
+    double thickness,
+    const CircleShape& circleShape,
+    vm::axis::type axis,
+    const std::string& textureName) const;
+
   Result<Brush> createCone(
     const vm::bbox3d& bounds,
     const CircleShape& circleShape,
@@ -135,10 +149,34 @@ public:
   Result<Brush> createIcoSphere(
     const vm::bbox3d& bounds, size_t iterations, const std::string& textureName) const;
 
+  /**
+   * Creates a rock formation of the given type as one or more convex brushes that
+   * collectively fill the bounds. `detail` (0-1) makes the formation simpler or more
+   * complex in a type-specific way, for example by the number of boulder faces, strata
+   * layers or crystal shards. Larger bounds make the formation more complex at the same
+   * detail. All vertices are snapped to the integer grid, except for those of the slanted
+   * tops of columns and basalt, so fractional bounds are only filled up to the nearest
+   * integer coordinates within them. Pieces that snapping flattens are left out, so thin
+   * or small bounds may yield fewer brushes, or none at all.
+   */
+  Result<std::vector<Brush>> createRockFormation(
+    const vm::bbox3d& bounds,
+    RockType type,
+    double detail,
+    uint32_t seed,
+    const std::string& textureName) const;
+
   Result<Brush> createBrush(
     const std::vector<vm::vec3d>& points, const std::string& materialName) const;
+  /**
+   * Creates a brush from the given polyhedron. A face that lies on a plane of a face of
+   * one of the given source brushes takes that face's plane points; see
+   * findPointsOnPlane. The other faces take their points from their vertices.
+   */
   Result<Brush> createBrush(
-    const Polyhedron3& polyhedron, const std::string& materialName) const;
+    const Polyhedron3& polyhedron,
+    const std::string& materialName,
+    const std::vector<const Brush*>& sourceBrushes = {}) const;
 };
 
 } // namespace tb::mdl

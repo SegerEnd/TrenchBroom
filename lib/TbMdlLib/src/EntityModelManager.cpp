@@ -20,31 +20,50 @@
 #include "mdl/EntityModelManager.h"
 
 #include "base/Logger.h"
-#include "gl/CreateResource.h"
 #include "gl/MaterialIndexRangeRenderer.h"
+#include "mdl/AssetSources.h"
+#include "mdl/CreateTextureResource.h"
 #include "mdl/EntityModel.h"
-#include "mdl/GameConfig.h"
-#include "mdl/GameInfo.h"
 #include "mdl/LoadEntityModel.h"
 #include "mdl/LoadMaterialCollections.h"
-#include "mdl/LoadShaders.h"
 #include "mdl/MaterialUtils.h"
-#include "mdl/Quake3Shader.h"
 
 #include "kd/contracts.h"
 #include "kd/ranges/to.h"
 #include "kd/result.h"
+#include "kd/unpack.h"
+
+#include <algorithm>
 
 namespace tb::mdl
 {
+namespace
+{
+
+auto makeModelLoader(const std::filesystem::path& modelPath, Logger& logger)
+{
+  // The loader may be called after this function has returned, so it must not capture any
+  // locals by reference.
+  return [modelPath, &logger](const auto& assetSources) {
+    const auto createResource = createTextureResourceSync(assetSources);
+
+    const auto loadMaterial = [&](const auto& materialPath) {
+      return mdl::loadMaterial(assetSources, materialPath, createResource, logger)
+             | kdl::or_else(
+               makeReadMaterialErrorHandler(assetSources.fileSystem(), logger))
+             | kdl::value();
+    };
+
+    return loadEntityModelData(
+      assetSources.fileSystem(), assetSources.palette(), modelPath, loadMaterial, logger);
+  };
+}
+
+} // namespace
+
 EntityModelManager::EntityModelManager(
-  const GameInfo& gameInfo,
-  const fs::FileSystem& gameFileSystem,
-  CreateEntityModelDataResource createResource,
-  Logger& logger)
-  : m_gameInfo{gameInfo}
-  , m_gameFileSystem{gameFileSystem}
-  , m_createResource{std::move(createResource)}
+  CreateEntityModelDataResource createResource, Logger& logger)
+  : m_cache{std::move(createResource)}
   , m_logger{logger}
 {
 }
@@ -58,6 +77,7 @@ void EntityModelManager::clear()
 {
   m_renderers.clear();
   m_models.clear();
+  m_cache.clear();
   m_rendererMismatches.clear();
 
   m_unpreparedRenderers.clear();
@@ -65,16 +85,37 @@ void EntityModelManager::clear()
   // Remove logging because it might fail when the document is already destroyed.
 }
 
-void EntityModelManager::reloadShaders(kdl::task_manager& taskManager)
+void EntityModelManager::reload(std::shared_ptr<const AssetSources> assetSources)
 {
-  m_shaders.clear();
+  contract_pre(assetSources != nullptr);
 
-  m_shaders =
-    loadShaders(
-      m_gameFileSystem, m_gameInfo.gameConfig.materialConfig, taskManager, m_logger)
-    | kdl::if_error(
-      [&](const auto& e) { m_logger.error() << "Failed to reload shaders: " << e.msg; })
-    | kdl::value_or(std::vector<Quake3Shader>{});
+  m_assetSources = std::move(assetSources);
+
+  auto outdatedPaths = std::unordered_set<std::filesystem::path, kdl::path_hash>{};
+  for (auto& path : m_cache.removeOutdated(*m_assetSources))
+  {
+    m_logger.debug() << "Removing outdated entity model " << path;
+    outdatedPaths.insert(std::move(path));
+  }
+
+  // The renderers refer to the models, so they must be removed first.
+  for (const auto& [spec, renderer] : m_renderers)
+  {
+    if (outdatedPaths.contains(spec.path))
+    {
+      std::erase(m_unpreparedRenderers, renderer.get());
+    }
+  }
+
+  std::erase_if(m_renderers, kdl::unpack([&](const auto& spec, const auto&) {
+                  return outdatedPaths.contains(spec.path);
+                }));
+  std::erase_if(m_rendererMismatches, [&](const auto& spec) {
+    return outdatedPaths.contains(spec.path);
+  });
+  std::erase_if(m_models, kdl::unpack([&](const auto& path, const auto&) {
+                  return outdatedPaths.contains(path);
+                }));
 }
 
 gl::MaterialRenderer* EntityModelManager::renderer(const ModelSpecification& spec) const
@@ -136,18 +177,11 @@ const EntityModel* EntityModelManager::model(const std::filesystem::path& path) 
       return &it->second;
     }
 
-    return loadModel(path) | kdl::transform([&](auto model) {
-             const auto [pos, success] = m_models.emplace(path, std::move(model));
-             contract_assert(success);
+    const auto [pos, success] = m_models.emplace(path, loadModel(path));
+    contract_assert(success);
 
-             m_logger.debug() << "Loading entity model " << path;
-             return &(pos->second);
-           })
-           | kdl::transform_error([&](auto e) {
-               m_logger.error() << e.msg;
-               return nullptr;
-             })
-           | kdl::value();
+    m_logger.debug() << "Loading entity model " << path;
+    return &(pos->second);
   }
 
   return nullptr;
@@ -171,34 +205,13 @@ const std::vector<const EntityModel*> EntityModelManager::
          | views::transform(toPointer) | kdl::ranges::to<std::vector>();
 }
 
-Result<EntityModel> EntityModelManager::loadModel(
-  const std::filesystem::path& modelPath) const
+EntityModel EntityModelManager::loadModel(const std::filesystem::path& modelPath) const
 {
-  const auto& materialConfig = m_gameInfo.gameConfig.materialConfig;
+  contract_pre(m_assetSources != nullptr);
 
-  const auto createResource = [](auto resourceLoader) {
-    return gl::createResourceSync(std::move(resourceLoader));
-  };
-
-  const auto loadMaterial = [&](const auto& materialPath) {
-    return mdl::loadMaterial(
-             m_gameFileSystem,
-             materialConfig,
-             materialPath,
-             createResource,
-             m_shaders,
-             std::nullopt)
-           | kdl::or_else(makeReadMaterialErrorHandler(m_gameFileSystem, m_logger))
-           | kdl::value();
-  };
-
-  return mdl::loadEntityModelAsync(
-    m_gameFileSystem,
-    materialConfig,
-    modelPath,
-    loadMaterial,
-    m_createResource,
-    m_logger);
+  auto resource =
+    m_cache.resource(modelPath, m_assetSources, makeModelLoader(modelPath, m_logger));
+  return EntityModel{modelPath.filename().string(), std::move(resource)};
 }
 
 void EntityModelManager::prepare(gl::Gl& gl, gl::VboManager& vboManager)

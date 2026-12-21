@@ -23,6 +23,8 @@
 #include "ui/Tool.h"
 
 #include <memory>
+#include <optional>
+#include <string>
 
 namespace tb
 {
@@ -59,7 +61,8 @@ public:
 public:
   const mdl::Grid& grid() const;
 
-  void createBrushes();
+  bool hasBrushes() const;
+  void createBrushes(std::optional<std::string> groupName);
   void clearBrushes();
   void cancel();
 

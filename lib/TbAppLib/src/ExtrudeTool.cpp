@@ -35,15 +35,15 @@
 #include "mdl/Map_Selection.h"
 #include "mdl/NodeContents.h"
 #include "mdl/PickResult.h"
-#include "mdl/Polyhedron.h"
 #include "mdl/TransactionScope.h"
+#include "mdl/UvCoordSystem.h"
 #include "mdl/WorldNode.h"
 #include "prefs/Preferences.h"
 #include "ui/MapDocument.h"
 
 #include "kd/contracts.h"
+#include "kd/flat_map.h"
 #include "kd/k.h"
-#include "kd/map_utils.h"
 #include "kd/overload.h"
 #include "kd/ranges/concat_view.h"
 #include "kd/ranges/to.h"
@@ -60,6 +60,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <ranges>
 #include <vector>
 
@@ -117,8 +118,8 @@ std::optional<EdgeInfo> getEdgeInfo(
     return std::nullopt;
   }
 
-  const auto leftFaceHandle = mdl::BrushFaceHandle{&brushNode, *leftFaceIndex};
-  const auto rightFaceHandle = mdl::BrushFaceHandle{&brushNode, *rightFaceIndex};
+  const auto leftFaceHandle = mdl::BrushFaceHandle{brushNode, *leftFaceIndex};
+  const auto rightFaceHandle = mdl::BrushFaceHandle{brushNode, *rightFaceIndex};
 
   return {{leftFaceHandle, rightFaceHandle, leftDot, rightDot, segment, dist}};
 }
@@ -133,6 +134,7 @@ std::vector<mdl::BrushFaceHandle> collectCoincidentFaces(
   const auto& referenceFace = faceHandle.face();
   const auto referencePlane =
     normalSign ? referenceFace.boundary() : referenceFace.boundary().flip();
+  const auto referencePolygon = referenceFace.polygon();
 
   for (auto* node : nodes)
   {
@@ -151,7 +153,19 @@ std::vector<mdl::BrushFaceHandle> collectCoincidentFaces(
             continue;
           }
 
-          result.emplace_back(&brushNode, i);
+          // Same-normal coplanar faces may belong to the same logical surface even when
+          // they don't overlap (e.g. two brushes forming a floor, touching edge to edge).
+          // Opposing-normal faces are only a genuine touching seam if their polygons
+          // actually overlap in space -- otherwise they just happen to share a plane.
+          if (
+            !normalSign
+            && !vm::polygons_overlap(
+              referencePolygon, face.polygon(), referenceFace.boundary().normal))
+          {
+            continue;
+          }
+
+          result.emplace_back(brushNode, i);
         }
       },
       [](mdl::PatchNode&) {}));
@@ -302,7 +316,7 @@ std::optional<EdgeInfo> selectOverridingEdge(
                     return camera.pickLineSegmentHandle(
                              pickRay, edgeInfo.segment, pref(Preferences::HandleRadius))
                            && hasOverlappingEdgeInOtherBrush(
-                             nodes, edgeInfo.leftFaceHandle.node(), edgeInfo.segment);
+                             nodes, &edgeInfo.leftFaceHandle.node(), edgeInfo.segment);
                   });
 
   if (eligible.empty())
@@ -362,11 +376,11 @@ bool splitBrushesOutward(
   }
 
   auto newDragFaces = std::vector<mdl::BrushFaceHandle>{};
-  auto newNodes = std::map<mdl::Node*, std::vector<mdl::Node*>>{};
+  auto newNodes = kdl::flat_map<mdl::Node*, std::vector<std::unique_ptr<mdl::Node>>>{};
 
   return dragState.initialDragHandles
          | std::views::transform([&](const auto& dragHandle) {
-             auto* brushNode = dragHandle.faceHandle.node();
+             auto& brushNode = dragHandle.faceHandle.node();
 
              const auto& oldBrush = dragHandle.brushAtDragStart;
              const auto dragFaceIndex = dragHandle.faceHandle.faceIndex();
@@ -381,8 +395,8 @@ bool splitBrushesOutward(
                         return newBrush.clip(worldBounds, std::move(clipFace));
                       })
                     | kdl::transform([&]() {
-                        auto* newBrushNode = new mdl::BrushNode(std::move(newBrush));
-                        newNodes[brushNode->parent()].push_back(newBrushNode);
+                        auto newBrushNode =
+                          std::make_unique<mdl::BrushNode>(std::move(newBrush));
 
                         // Look up the new face index of the new drag handle
                         if (
@@ -390,8 +404,10 @@ bool splitBrushesOutward(
                             newBrushNode->brush().findFace(newDragFaceNormal))
                         {
                           newDragFaces.push_back(
-                            mdl::BrushFaceHandle(newBrushNode, *newDragFaceIndex));
+                            mdl::BrushFaceHandle(*newBrushNode, *newDragFaceIndex));
                         }
+
+                        newNodes[brushNode.parent()].push_back(std::move(newBrushNode));
                       });
            })
          | kdl::fold | kdl::transform([&]() {
@@ -399,15 +415,13 @@ bool splitBrushesOutward(
              map.rollbackTransaction();
 
              deselectAll(map);
-             const auto addedNodes = addNodes(map, newNodes);
+             const auto addedNodes = addNodes(map, std::move(newNodes));
              selectNodes(map, addedNodes);
              dragState.currentDragFaces = std::move(newDragFaces);
              dragState.totalDelta = delta;
            })
-         | kdl::transform_error([&](auto e) {
-             map.logger().error() << "Could not extrude brush: " << e;
-             kdl::map_clear_and_delete(newNodes);
-           })
+         | kdl::transform_error(
+           [&](auto e) { map.logger().error() << "Could not extrude brush: " << e; })
          | kdl::is_success();
 }
 
@@ -444,12 +458,12 @@ bool splitBrushesInward(
   // extruded have different parents (e.g. different brush entities),
   // so each newly created brush should be made a sibling of the brush it was cloned
   // from.
-  auto newNodes = std::map<mdl::Node*, std::vector<mdl::Node*>>{};
+  auto newNodes = kdl::flat_map<mdl::Node*, std::vector<std::unique_ptr<mdl::Node>>>{};
   auto nodesToUpdate = std::vector<std::pair<mdl::Node*, mdl::NodeContents>>{};
 
   for (const auto& dragHandle : dragState.initialDragHandles)
   {
-    auto* brushNode = dragHandle.faceHandle.node();
+    auto& brushNode = dragHandle.faceHandle.node();
 
     // "Front" means the part closer to the drag handles at the drag start
     auto frontBrush = dragHandle.brushAtDragStart;
@@ -460,7 +474,6 @@ bool splitBrushesInward(
     if (clipFace.transform(vm::translation_matrix(delta), lockAlignment).is_error())
     {
       map.logger().error() << "Could not extrude inwards: Error transforming face";
-      kdl::map_clear_and_delete(newNodes);
       return false;
     }
 
@@ -471,23 +484,23 @@ bool splitBrushesInward(
     if (frontBrush.clip(worldBounds, clipFaceInverted).is_error())
     {
       map.logger().error() << "Could not extrude inwards: Front brush is empty";
-      kdl::map_clear_and_delete(newNodes);
       return false;
     }
 
-    nodesToUpdate.emplace_back(brushNode, std::move(frontBrush));
+    nodesToUpdate.emplace_back(&brushNode, std::move(frontBrush));
 
     // Back brush
     if (backBrush.clip(worldBounds, clipFace))
     {
-      auto* newBrushNode = new mdl::BrushNode(std::move(backBrush));
-      newNodes[brushNode->parent()].push_back(newBrushNode);
+      auto newBrushNode = std::make_unique<mdl::BrushNode>(std::move(backBrush));
 
       // Look up the new face index of the new drag handle
       if (const auto newDragFaceIndex = newBrushNode->brush().findFace(clipFace.normal()))
       {
-        newDragFaces.emplace_back(newBrushNode, *newDragFaceIndex);
+        newDragFaces.emplace_back(*newBrushNode, *newDragFaceIndex);
       }
+
+      newNodes[brushNode.parent()].push_back(std::move(newBrushNode));
     }
   }
 
@@ -503,7 +516,7 @@ bool splitBrushesInward(
   // Add the newly split off brushes and select them (keeping the original brushes
   // selected).
   // FIXME: deal with linked group update failure (needed for #3647)
-  const auto addedNodes = addNodes(map, newNodes);
+  const auto addedNodes = addNodes(map, std::move(newNodes));
   selectNodes(map, addedNodes);
 
   dragState.currentDragFaces = std::move(newDragFaces);
@@ -513,9 +526,67 @@ bool splitBrushesInward(
 }
 
 /**
+ * Returns the face of the given drag handle's brush from which the given face of a brush
+ * stamped from the dragged face takes its attributes. The faces parallel to the dragged
+ * face take them from the dragged face itself, and every other face takes them from the
+ * face adjacent to the dragged face across the edge it was stamped from. That is the edge
+ * of the dragged face closest to it, since the convex hull of the stamped brush may merge
+ * nearly coplanar faces so that no edge lies exactly on it.
+ */
+const mdl::BrushFace& findStampAttributesSource(
+  const ExtrudeDragHandle& dragHandle, const mdl::BrushFace& stampedFace)
+{
+  const auto& dragFace = dragHandle.faceAtDragStart();
+  if (vm::is_parallel(stampedFace.normal(), dragFace.normal()))
+  {
+    return dragFace;
+  }
+
+  const auto distanceToStampedFace = [&](const auto* halfEdge) {
+    const auto& plane = stampedFace.boundary();
+    return std::max(
+      vm::abs(plane.point_distance(halfEdge->origin()->position())),
+      vm::abs(plane.point_distance(halfEdge->destination()->position())));
+  };
+
+  const auto* closestHalfEdge = *std::ranges::min_element(
+    dragFace.geometry()->boundary(), std::less{}, distanceToStampedFace);
+  const auto adjacentFaceIndex = closestHalfEdge->twin()->face()->payload();
+  contract_assert(adjacentFaceIndex);
+
+  return dragHandle.brushAtDragStart.face(*adjacentFaceIndex);
+}
+
+/**
+ * Copies the material, UV and surface attributes of the given drag handle's brush to the
+ * faces of the given brush stamped from the dragged face, see findStampAttributesSource.
+ * The UV alignment is wrapped across the edges of the dragged face so that the materials
+ * continue seamlessly from the original brush onto the stamped brush.
+ */
+Result<void> copyStampedFaceAttributes(
+  const ExtrudeDragHandle& dragHandle, mdl::Brush& stampedBrush)
+{
+  return stampedBrush.faces() | std::views::transform([&](auto& stampedFace) {
+           const auto& source = findStampAttributesSource(dragHandle, stampedFace);
+           return stampedFace.copyAttributes(source) | kdl::transform([&]() {
+                    if (const auto snapshot = source.takeUvCoordSystemSnapshot())
+                    {
+                      stampedFace.copyUvCoordSystemFromFace(
+                        *snapshot,
+                        source.uvAttributes(),
+                        source.boundary(),
+                        mdl::WrapStyle::Projection);
+                    }
+                  });
+         })
+         | kdl::fold;
+}
+
+/**
  * Stamps a new brush per drag handle, shaped as the convex hull of the dragged face's
- * vertices at their original position and at the current (dragged) position. The original
- * brushes are left unchanged.
+ * vertices at their original position and at the current (dragged) position. The faces of
+ * each new brush take their attributes from the original brush as described in
+ * copyStampedFaceAttributes. The original brushes are left unchanged.
  *
  * - rolls back the transaction
  * - adds one new brush per drag handle
@@ -538,7 +609,7 @@ bool stampBrushes(mdl::Map& map, const vm::vec3d& delta, ExtrudeDragState& dragS
     mdl::BrushBuilder{map.worldNode().mapFormat(), map.worldBounds()};
 
   auto newDragFaces = std::vector<mdl::BrushFaceHandle>{};
-  auto newNodes = std::map<mdl::Node*, std::vector<mdl::Node*>>{};
+  auto newNodes = kdl::flat_map<mdl::Node*, std::vector<std::unique_ptr<mdl::Node>>>{};
 
   return dragState.initialDragHandles
          | std::views::transform([&](const auto& dragHandle) {
@@ -551,19 +622,25 @@ bool stampBrushes(mdl::Map& map, const vm::vec3d& delta, ExtrudeDragState& dragS
                | kdl::ranges::to<std::vector>();
 
              const auto newDragFaceNormal = dragHandle.faceNormal();
-             auto* brushNode = dragHandle.faceHandle.node();
+             auto& brushNode = dragHandle.faceHandle.node();
 
              return brushBuilder.createBrush(points, face.materialName())
+                    | kdl::and_then([&](auto brush) {
+                        return copyStampedFaceAttributes(dragHandle, brush)
+                               | kdl::transform([&]() { return std::move(brush); });
+                      })
                     | kdl::transform([&](auto brush) {
-                        auto* newBrushNode = new mdl::BrushNode(std::move(brush));
-                        newNodes[brushNode->parent()].push_back(newBrushNode);
+                        auto newBrushNode =
+                          std::make_unique<mdl::BrushNode>(std::move(brush));
 
                         if (
                           const auto newDragFaceIndex =
                             newBrushNode->brush().findFace(newDragFaceNormal))
                         {
-                          newDragFaces.emplace_back(newBrushNode, *newDragFaceIndex);
+                          newDragFaces.emplace_back(*newBrushNode, *newDragFaceIndex);
                         }
+
+                        newNodes[brushNode.parent()].push_back(std::move(newBrushNode));
                       });
            })
          | kdl::fold | kdl::transform([&]() {
@@ -572,16 +649,14 @@ bool stampBrushes(mdl::Map& map, const vm::vec3d& delta, ExtrudeDragState& dragS
 
              deselectAll(map);
 
-             const auto addedNodes = addNodes(map, newNodes);
+             const auto addedNodes = addNodes(map, std::move(newNodes));
              selectNodes(map, addedNodes);
 
              dragState.currentDragFaces = std::move(newDragFaces);
              dragState.totalDelta = delta;
            })
-         | kdl::transform_error([&](auto e) {
-             map.logger().error() << "Failed to stamp brush: " << e.msg;
-             kdl::map_clear_and_delete(newNodes);
-           })
+         | kdl::transform_error(
+           [&](auto e) { map.logger().error() << "Failed to stamp brush: " << e.msg; })
          | kdl::is_success();
 }
 
@@ -600,7 +675,7 @@ std::vector<vm::polygon3d> getPolygons(const std::vector<ExtrudeDragHandle>& dra
 
 ExtrudeDragHandle::ExtrudeDragHandle(mdl::BrushFaceHandle i_faceHandle)
   : faceHandle{std::move(i_faceHandle)}
-  , brushAtDragStart{faceHandle.node()->brush()}
+  , brushAtDragStart{faceHandle.node().brush()}
 {
 }
 
@@ -627,7 +702,6 @@ const mdl::HitType::Type ExtrudeTool::ExtrudeHitType = mdl::HitType::freeType();
 ExtrudeTool::ExtrudeTool(MapDocument& document)
   : Tool{true}
   , m_document{document}
-  , m_dragging{false}
 {
   connectObservers();
 }
@@ -771,7 +845,7 @@ void ExtrudeTool::updateProposedDragHandles(const mdl::PickResult& pickResult)
   using namespace mdl::HitFilters;
 
   auto& map = m_document.map();
-  if (m_dragging)
+  if (gestureInProgress())
   {
     // FIXME: this should be turned into an ensure failure, but it's easy to make it
     // fail currently by spamming drags/modifiers. Indicates a bug in
@@ -799,7 +873,7 @@ std::vector<mdl::BrushFaceHandle> ExtrudeTool::getDragFaces(
 
   for (const auto& dragHandle : dragHandles)
   {
-    const auto& brush = dragHandle.faceHandle.node()->brush();
+    const auto& brush = dragHandle.faceHandle.node().brush();
     if (const auto faceIndex = brush.findFace(dragHandle.faceNormal()))
     {
       dragFaces.emplace_back(dragHandle.faceHandle.node(), *faceIndex);
@@ -815,16 +889,11 @@ std::vector<mdl::BrushFaceHandle> ExtrudeTool::getDragFaces(
  */
 void ExtrudeTool::beginExtrude()
 {
-  contract_pre(!m_dragging);
-
-  m_dragging = true;
   m_document.map().startTransaction("Resize Brushes", mdl::TransactionScope::LongRunning);
 }
 
 bool ExtrudeTool::extrude(const vm::vec3d& handleDelta, ExtrudeDragState& dragState)
 {
-  contract_pre(m_dragging);
-
   auto& map = m_document.map();
   if (dragState.splitBrushes)
   {
@@ -858,16 +927,11 @@ bool ExtrudeTool::extrude(const vm::vec3d& handleDelta, ExtrudeDragState& dragSt
 
 void ExtrudeTool::beginSlide()
 {
-  contract_pre(!m_dragging);
-
-  m_dragging = true;
   m_document.map().startTransaction("Slide Faces", mdl::TransactionScope::LongRunning);
 }
 
 bool ExtrudeTool::slide(const vm::vec3d& delta, ExtrudeDragState& dragState)
 {
-  contract_pre(m_dragging);
-
   auto& map = m_document.map();
   map.rollbackTransaction();
   if (
@@ -893,24 +957,17 @@ bool ExtrudeTool::slide(const vm::vec3d& delta, ExtrudeDragState& dragState)
 
 void ExtrudeTool::beginStamp()
 {
-  contract_pre(!m_dragging);
-
-  m_dragging = true;
   m_document.map().startTransaction("Stamp Brush", mdl::TransactionScope::LongRunning);
 }
 
 bool ExtrudeTool::stamp(const vm::vec3d& handleDelta, ExtrudeDragState& dragState)
 {
-  contract_pre(m_dragging);
-
   auto& map = m_document.map();
   return stampBrushes(map, handleDelta, dragState);
 }
 
 void ExtrudeTool::commit(const ExtrudeDragState& dragState)
 {
-  contract_pre(m_dragging);
-
   auto& map = m_document.map();
   if (vm::is_zero(dragState.totalDelta, vm::Cd::almost_zero()))
   {
@@ -921,16 +978,12 @@ void ExtrudeTool::commit(const ExtrudeDragState& dragState)
     map.commitTransaction();
   }
   m_proposedDragHandles.clear();
-  m_dragging = false;
 }
 
 void ExtrudeTool::cancel()
 {
-  contract_pre(m_dragging);
-
   m_document.map().cancelTransaction();
   m_proposedDragHandles.clear();
-  m_dragging = false;
 }
 
 void ExtrudeTool::connectObservers()
@@ -945,7 +998,7 @@ void ExtrudeTool::connectObservers()
 
 void ExtrudeTool::clearDragHandlesIfNotDragging()
 {
-  if (!m_dragging)
+  if (!gestureInProgress())
   {
     m_proposedDragHandles.clear();
   }

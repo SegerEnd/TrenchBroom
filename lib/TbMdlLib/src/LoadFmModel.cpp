@@ -25,7 +25,10 @@
 #include "gl/IndexRangeMapBuilder.h"
 #include "mdl/LoadSkin.h"
 
+#include "kd/flat_set.h"
 #include "kd/path_utils.h"
+#include "kd/ranges/as_rvalue_view.h"
+#include "kd/ranges/generate_view.h"
 #include "kd/ranges/to.h"
 
 #include <optional>
@@ -69,7 +72,7 @@ const std::string MeshNodesName = "mesh nodes";
 constexpr uint32_t MeshNodesVersion = 3;
 
 // Ignored blocks.
-const std::set<std::string> IgnoredBlocks = {
+const kdl::flat_set<std::string> IgnoredBlocks = {
   "st coord", "tris", "short frames", "normals", "comp data", "skeleton", "references"};
 } // namespace FmLayout
 
@@ -172,28 +175,25 @@ Result<FmHeader> loadModelHeader(fs::Reader& reader)
 std::vector<gl::Material> loadSkins(
   const size_t numSkins, fs::Reader reader, const fs::FileSystem& fs, Logger& logger)
 {
-  // AppleClang doesn't compile this without the cast to uint32_t, but I don't know why.
-  return std::views::iota(0u, uint32_t(numSkins))
-         | std::views::transform([&](const auto) {
-             const auto pathStr = reader.readString(FmLayout::SkinNameLength);
-             const auto path = kdl::parse_path(pathStr);
-             return loadSkin(path, fs, logger);
-           })
+  return kdl::views::generate([&] {
+           const auto pathStr = reader.readString(FmLayout::SkinNameLength);
+           const auto path = kdl::parse_path(pathStr);
+           return loadSkin(path, fs, logger);
+         })
+         | std::views::take(numSkins) | kdl::views::as_rvalue
          | kdl::ranges::to<std::vector>();
 }
 
 std::vector<FmTriVertex> loadVertices(const size_t numVertices, fs::Reader& reader)
 {
-  return std::views::iota(0u, numVertices) | std::views::transform([&](const auto) {
-           return reader.read<FmTriVertex, FmTriVertex>();
-         })
-         | kdl::ranges::to<std::vector>();
+  return kdl::views::generate([&] { return reader.read<FmTriVertex, FmTriVertex>(); })
+         | std::views::take(numVertices) | kdl::ranges::to<std::vector>();
 }
 
 std::vector<FmAliasFrame> loadFrames(
   const size_t numFrames, const size_t numVertices, fs::Reader reader)
 {
-  return std::views::iota(0u, numFrames) | std::views::transform([&](const auto) {
+  return kdl::views::generate([&] {
            return FmAliasFrame{
              .scale = reader.readVec<float, 3>(),
              .translate = reader.readVec<float, 3>(),
@@ -201,19 +201,19 @@ std::vector<FmAliasFrame> loadFrames(
              .vertices = loadVertices(numVertices, reader),
            };
          })
+         | std::views::take(numFrames) | kdl::views::as_rvalue
          | kdl::ranges::to<std::vector>();
 }
 
 std::vector<int32_t> loadGlCmds(const size_t numCommands, fs::Reader reader)
 {
-  return std::views::iota(0u, numCommands)
-         | std::views::transform([&](const auto) { return reader.readInt<int32_t>(); })
-         | kdl::ranges::to<std::vector>();
+  return kdl::views::generate([&] { return reader.readInt<int32_t>(); })
+         | std::views::take(numCommands) | kdl::ranges::to<std::vector>();
 }
 
 std::vector<FmMeshNode> loadMeshNodes(const size_t numMeshNodes, fs::Reader reader)
 {
-  return std::views::iota(0u, numMeshNodes) | std::views::transform([&](const auto) {
+  return kdl::views::generate([&] {
            reader.seekForward(512); // Skip byte tris[256] and byte verts[256].
 
            return FmMeshNode{
@@ -221,7 +221,7 @@ std::vector<FmMeshNode> loadMeshNodes(const size_t numMeshNodes, fs::Reader read
              .num_glcmds = static_cast<short>(reader.readInt<int16_t>()),
            };
          })
-         | kdl::ranges::to<std::vector>();
+         | std::views::take(numMeshNodes) | kdl::ranges::to<std::vector>();
 }
 
 Result<FmModel> loadModel(
@@ -350,7 +350,7 @@ size_t initFrame(const FmModel& fmdl, gl::IndexRangeMap::Size& size)
 void buildFrame(
   const FmModel& fmdl,
   const uint32_t frame_index,
-  vm::bbox3f::builder& bounds,
+  std::optional<vm::bbox3f>& bounds,
   gl::IndexRangeMapBuilder<EntityModelVertex::Type>& builder)
 {
   for (uint32_t i = 0; i < fmdl.header.num_mesh_nodes; i++)
@@ -402,7 +402,12 @@ void buildFrame(
         prim_pos += 3;
       }
 
-      bounds.add(std::begin(vertices), std::end(vertices), gl::GetVertexComponent<0>());
+      if (
+        const auto vertsBounds = vm::bbox3f::build(
+          vertices | std::views::transform(gl::GetVertexComponent<0>())))
+      {
+        bounds = bounds ? vm::merge(*bounds, *vertsBounds) : vertsBounds;
+      }
 
       if (prim_type == gl::PrimType::TriangleFan)
       {
@@ -429,12 +434,12 @@ EntityModelData buildModel(FmModel fmdl, std::string name)
     const size_t num_verts = initFrame(fmdl, size);
 
     // Build current frame.
-    auto bounds = vm::bbox3f::builder{};
+    auto bounds = std::optional<vm::bbox3f>{};
     auto builder = gl::IndexRangeMapBuilder<EntityModelVertex::Type>{num_verts, size};
     buildFrame(fmdl, i, bounds, builder);
 
     // Add to editor model.
-    auto& mdl_frame = data.addFrame(fmdl.frames[i].name, bounds.bounds());
+    auto& mdl_frame = data.addFrame(fmdl.frames[i].name, bounds.value_or(vm::bbox3f{}));
     surface.addMesh(
       mdl_frame, std::move(builder.vertices()), std::move(builder.indices()));
   }

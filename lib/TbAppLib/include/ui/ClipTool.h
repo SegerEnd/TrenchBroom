@@ -20,13 +20,15 @@
 #pragma once
 
 #include "base/NotifierConnection.h"
+#include "base/Result.h"
 #include "mdl/HitType.h"
 #include "ui/Tool.h"
+
+#include "kd/flat_map.h"
 
 #include "vm/ray.h"
 #include "vm/vec.h"
 
-#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -78,14 +80,13 @@ private:
   ClipSide m_clipSide = ClipSide::Front;
   std::unique_ptr<ClipStrategy> m_strategy;
 
-  std::map<mdl::Node*, std::vector<mdl::Node*>> m_frontBrushes;
-  std::map<mdl::Node*, std::vector<mdl::Node*>> m_backBrushes;
+  kdl::flat_map<mdl::Node*, std::vector<std::unique_ptr<mdl::Node>>> m_frontBrushes;
+  kdl::flat_map<mdl::Node*, std::vector<std::unique_ptr<mdl::Node>>> m_backBrushes;
 
   std::unique_ptr<render::BrushRenderer> m_remainingBrushRenderer;
   std::unique_ptr<render::BrushRenderer> m_clippedBrushRenderer;
 
   bool m_ignoreNotifications = false;
-  bool m_dragging = false;
 
   NotifierConnection m_notifierConnection;
 
@@ -125,7 +126,7 @@ public:
   void performClip();
 
 private:
-  std::map<mdl::Node*, std::vector<mdl::Node*>> clipBrushes();
+  kdl::flat_map<mdl::Node*, std::vector<std::unique_ptr<mdl::Node>>> clipBrushes();
 
 public:
   std::optional<vm::vec3d> defaultClipPointPos() const;
@@ -153,13 +154,13 @@ private:
   void clearBrushes();
   void updateBrushes();
 
-  void setFaceAttributes(
+  Result<void> setFaceAttributes(
     const std::vector<mdl::BrushFace>& faces, mdl::BrushFace& toSet) const;
 
   void clearRenderers();
   void updateRenderers();
   void addBrushesToRenderer(
-    const std::map<mdl::Node*, std::vector<mdl::Node*>>& map,
+    const kdl::flat_map<mdl::Node*, std::vector<std::unique_ptr<mdl::Node>>>& map,
     render::BrushRenderer& renderer);
 
   bool keepFrontBrushes() const;

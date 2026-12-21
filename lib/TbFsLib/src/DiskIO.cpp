@@ -26,11 +26,14 @@
 
 #include "kd/contracts.h"
 #include "kd/path_utils.h"
+#include "kd/ranges/generate_view.h"
 #include "kd/string_format.h"
 #include "kd/string_utils.h"
 
 #include <fmt/format.h>
 #include <fmt/std.h>
+
+#include <algorithm>
 
 namespace tb::fs::Disk
 {
@@ -112,6 +115,31 @@ std::filesystem::path fixPath(const std::filesystem::path& path)
 PathInfo pathInfo(const std::filesystem::path& path)
 {
   return pathInfoForFixedPath(fixPath(path));
+}
+
+std::optional<DiskFileStamp> fileStamp(const std::filesystem::path& path)
+{
+  const auto fixedPath = fixPath(path);
+  if (pathInfoForFixedPath(fixedPath) != PathInfo::File)
+  {
+    return std::nullopt;
+  }
+
+  auto error = std::error_code{};
+
+  const auto lastWriteTime = std::filesystem::last_write_time(fixedPath, error);
+  if (error)
+  {
+    return std::nullopt;
+  }
+
+  const auto size = std::filesystem::file_size(fixedPath, error);
+  if (error)
+  {
+    return std::nullopt;
+  }
+
+  return DiskFileStamp{fixedPath, lastWriteTime, size};
 }
 
 Result<std::vector<std::filesystem::path>> find(
@@ -342,13 +370,11 @@ std::filesystem::path resolvePath(
 Result<std::filesystem::path> makeUniqueFilename(
   const std::filesystem::path& directoryPath)
 {
-  auto filename = kdl::str_make_random(32);
-
   auto ec = std::error_code{};
-  while (std::filesystem::exists(directoryPath / filename, ec) && !ec)
-  {
-    filename = kdl::str_make_random(32);
-  }
+  auto filenames = kdl::views::generate([] { return kdl::str_make_random(32); });
+  const auto filename = *std::ranges::find_if(filenames, [&](const auto& candidate) {
+    return !std::filesystem::exists(directoryPath / candidate, ec) || ec;
+  });
 
   if (ec)
   {

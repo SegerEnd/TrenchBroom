@@ -166,6 +166,49 @@ TEST_CASE("Update version free functions")
       CHECK(chooseAsset(assets) == assets[3]);
 #endif
     }
+
+    SECTION("with universal macOS build")
+    {
+      const auto assets = QList<upd::Asset>{
+        {"TrenchBroom-Win64-AMD64-v2025.3-Release.zip", QUrl{}, 0},
+        {"TrenchBroom-macOS-universal-v2025.3-Release.zip", QUrl{}, 0},
+        {"TrenchBroom-Linux-x86_64-v2025.3-Release.zip", QUrl{}, 0},
+      };
+
+#if defined(Q_OS_WIN)
+      CHECK(chooseAsset(assets) == assets[0]);
+#elif defined(Q_OS_MACOS)
+      CHECK(chooseAsset(assets) == assets[1]);
+#else
+      CHECK(chooseAsset(assets) == assets[2]);
+#endif
+    }
+
+    SECTION("with checksum files")
+    {
+      const auto assets = QList<upd::Asset>{
+        {"TrenchBroom-Win64-AMD64-v2025.3-Release.zip.md5", QUrl{}, 0},
+        {"TrenchBroom-Win64-AMD64-v2025.3-Release.zip", QUrl{}, 0},
+        {"TrenchBroom-macOS-arm64-v2025.3-Release.zip.md5", QUrl{}, 0},
+        {"TrenchBroom-macOS-arm64-v2025.3-Release.zip", QUrl{}, 0},
+        {"TrenchBroom-macOS-x86_64-v2025.3-Release.zip.md5", QUrl{}, 0},
+        {"TrenchBroom-macOS-x86_64-v2025.3-Release.zip", QUrl{}, 0},
+        {"TrenchBroom-Linux-x86_64-v2025.3-Release.zip.md5", QUrl{}, 0},
+        {"TrenchBroom-Linux-x86_64-v2025.3-Release.zip", QUrl{}, 0},
+      };
+
+#if defined(Q_OS_WIN)
+      CHECK(chooseAsset(assets) == assets[1]);
+#elif defined(Q_OS_MACOS)
+#if defined(__arm64__)
+      CHECK(chooseAsset(assets) == assets[3]);
+#else
+      CHECK(chooseAsset(assets) == assets[5]);
+#endif
+#else
+      CHECK(chooseAsset(assets) == assets[7]);
+#endif
+    }
   }
 }
 

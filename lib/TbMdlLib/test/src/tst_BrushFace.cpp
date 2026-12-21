@@ -18,36 +18,47 @@
  */
 
 #include "TestParserStatus.h"
+#include "base/Color.h"
 #include "gl/Material.h"
+#include "gl/MiniGl.h"
 #include "gl/Texture.h"
 #include "mdl/Brush.h"
 #include "mdl/BrushBuilder.h"
 #include "mdl/BrushFace.h"
+#include "mdl/BrushGeometry.h"
 #include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
 #include "mdl/MapFormat.h"
 #include "mdl/NodeReader.h"
 #include "mdl/ParallelUvCoordSystem.h"
 #include "mdl/ParaxialUvCoordSystem.h"
-#include "mdl/Polyhedron.h"
 #include "mdl/SurfaceAttributes.h"
 #include "mdl/TestUtils.h"
 #include "mdl/UvAttributes.h"
 
-#include "kd/collection_utils.h"
-#include "kd/contracts.h"
+#include "kd/ranges/cartesian_product_view.h"
+#include "kd/ranges/contains.h"
+#include "kd/ranges/to.h"
 #include "kd/result.h"
 #include "kd/task_manager.h"
 
 #include "vm/approx.h"
 #include "vm/mat.h"
 #include "vm/mat_ext.h"
+#include "vm/polygon.h"
+#include "vm/ray.h"
 #include "vm/vec.h"
 #include "vm/vec_io.h" // IWYU pragma: keep
 
+#include <algorithm>
+#include <limits>
+#include <optional>
+#include <tuple>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_vector.hpp>
 
 namespace tb::mdl
 {
@@ -71,7 +82,7 @@ void getFaceVertsAndUvCoords(
 
 void resetFaceUvAlignment(BrushFace& face)
 {
-  face.setUvAttributes({});
+  REQUIRE(face.setUvAttributes({}).is_success());
   face.resetUvAxes();
 }
 
@@ -154,16 +165,6 @@ void checkFaceUvsEqual(const BrushFace& face, const BrushFace& other)
   }
 
   checkUvListsEqual(faceUvs, otherFaceUvs, face);
-}
-
-void checkBrushUvsEqual(const Brush& brush, const Brush& other)
-{
-  contract_pre(brush.faceCount() == other.faceCount());
-
-  for (size_t i = 0; i < brush.faceCount(); ++i)
-  {
-    checkFaceUvsEqual(brush.face(i), other.face(i));
-  }
 }
 
 /**
@@ -456,11 +457,167 @@ void checkAlignmentLockOffWithScale(const Brush& cube)
   CHECK(transformed_U_width.y() == vm::approx{orig_U_width.y()});
 }
 
+/**
+ * Runs the given lambda of type `const BrushFace& -> void` with each face of a Standard
+ * format cube transformed by each of the alignment lock test transforms.
+ */
+template <class L>
+void doWithTransformedStandardCubeFaces(L&& lambda)
+{
+  const auto worldBounds = vm::bbox3d{4096.0};
+  auto material =
+    gl::Material{"testMaterial", gl::createTextureResource(gl::Texture{64, 64})};
+
+  auto startingCube =
+    BrushBuilder{MapFormat::Standard, worldBounds}.createCube(128.0, "") | kdl::value();
+  for (auto& face : startingCube.faces())
+  {
+    face.setMaterial(&material);
+  }
+
+  // NOTE: intentionally include the shear/multi-axis rotations which won't work properly
+  // on Standard. We're not testing alignment lock, just generating interesting faces, so
+  // it doesn't matter if alignment lock works.
+  doWithAlignmentLockTestTransforms(true, [&](const vm::mat4x4d& transform) {
+    auto cube = startingCube;
+    REQUIRE(cube.transform(worldBounds, transform, true));
+
+    for (const auto& face : cube.faces())
+    {
+      lambda(face);
+    }
+  });
+}
+
+/**
+ * Calls the given lambda for every face of a 128 unit Standard cube, once for each
+ * combination of a texture rotation, a texture scale and a texture offset.
+ *
+ * The texture rotations are the given angles in degrees. The texture scales are fixed:
+ * (1, 1), an uneven (0.5, 2), and a mirrored (-1, 1). Each combination is tried with a
+ * texture offset of (0, 0) and of (16, 8), so that a non-zero offset is covered too.
+ */
+template <class L>
+void doWithRotatedAndScaledStandardCubeFaces(
+  const std::vector<float>& textureRotationsInDegrees, L&& lambda)
+{
+  const auto worldBounds = vm::bbox3d{4096.0};
+  auto material =
+    gl::Material{"testMaterial", gl::createTextureResource(gl::Texture{64, 64})};
+
+  const auto textureScales = std::vector<vm::vec2f>{{1, 1}, {0.5f, 2}, {-1, 1}};
+  const auto textureOffsets = std::vector<vm::vec2f>{{0, 0}, {16, 8}};
+
+  auto cube =
+    BrushBuilder{MapFormat::Standard, worldBounds}.createCube(128.0, "") | kdl::value();
+  for (auto& face : cube.faces())
+  {
+    face.setMaterial(&material);
+  }
+
+  for (const auto& [rotation, scale, offset] : kdl::views::cartesian_product(
+         textureRotationsInDegrees, textureScales, textureOffsets))
+  {
+    CAPTURE(rotation, scale, offset);
+
+    for (auto& face : cube.faces())
+    {
+      REQUIRE(face.setUvAttributes({offset, scale, rotation}).is_success());
+      lambda(face);
+    }
+  }
+}
+
+/**
+ * Creates a face in the plane z = 4 with normal +Z.
+ */
+BrushFace createHorizontalFace(
+  const MapFormat mapFormat, const UvAttributes& uvAttributes = UvAttributes{})
+{
+  return BrushFace::create(
+           {0, 0, 4},
+           {1, 0, 4},
+           {0, -1, 4},
+           "",
+           uvAttributes,
+           SurfaceAttributes{},
+           mapFormat)
+         | kdl::value();
+}
+
+/**
+ * Creates a face in the plane z = 64 + x / 2, whose normal is closest to +Z.
+ */
+BrushFace createSlantedFace(
+  const MapFormat mapFormat, const UvAttributes& uvAttributes = UvAttributes{})
+{
+  return BrushFace::create(
+           {0, 0, 64},
+           {0, 1, 64},
+           {1, 0, 64.5},
+           "",
+           uvAttributes,
+           SurfaceAttributes{},
+           mapFormat)
+         | kdl::value();
+}
+
+gl::Material createMaterial(const gl::EmbeddedDefaults& embeddedDefaults)
+{
+  return gl::Material{
+    "material",
+    gl::createTextureResource(gl::Texture{
+      64, 64, RgbaF{}, GL_RGBA, embeddedDefaults, std::vector<gl::TextureBuffer>{}})};
+}
+
 } // namespace
 
 TEST_CASE("BrushFace")
 {
   auto taskManager = kdl::task_manager{};
+
+  SECTION("copy constructor")
+  {
+    auto material =
+      gl::Material{"testMaterial", gl::createTextureResource(gl::Texture{64, 64})};
+
+    auto face = BrushFace::create(
+                  {0, 0, 4},
+                  {1, 0, 4},
+                  {0, -1, 4},
+                  "",
+                  UvAttributes{},
+                  SurfaceAttributes{},
+                  MapFormat::Standard)
+                | kdl::value();
+    face.setMaterial(&material);
+    REQUIRE(material.usageCount() == 1u);
+
+    const auto clone = face;
+    CHECK(material.usageCount() == 2u);
+  }
+
+  SECTION("destructor")
+  {
+    auto material =
+      gl::Material{"testMaterial", gl::createTextureResource(gl::Texture{64, 64})};
+
+    {
+      auto face = BrushFace::create(
+                    {0, 0, 4},
+                    {1, 0, 4},
+                    {0, -1, 4},
+                    "",
+                    UvAttributes{},
+                    SurfaceAttributes{},
+                    MapFormat::Standard)
+                  | kdl::value();
+      face.setMaterial(&material);
+      REQUIRE(material.usageCount() == 1u);
+    }
+
+    CHECK(material.usageCount() == 0u);
+  }
 
   SECTION("create")
   {
@@ -475,7 +632,9 @@ TEST_CASE("BrushFace")
                     p1,
                     p2,
                     "",
-                    UvCoordSystem{ParaxialUvCoordSystem{p0, p1, p2, UvAttributes{}}},
+                    UvCoordSystem{
+                      ParaxialUvCoordSystem::createFromPoints(p0, p1, p2, UvAttributes{})
+                      | kdl::value()},
                     SurfaceAttributes{})
                   | kdl::value();
       CHECK(face.points()[0] == vm::approx{p0});
@@ -491,67 +650,333 @@ TEST_CASE("BrushFace")
       const auto p1 = vm::vec3d{1, 0, 4};
       const auto p2 = vm::vec3d{2, 0, 4};
 
+      // the UV coordinate system's own axes are independent of the (colinear) face
+      // points here -- this exercises BrushFace::create's own plane-degeneracy check
       CHECK(!BrushFace::create(
         p0,
         p1,
         p2,
         "",
-        UvCoordSystem{ParaxialUvCoordSystem{p0, p1, p2, UvAttributes{}}},
+        UvCoordSystem{
+          ParaxialUvCoordSystem::createFromNormal(vm::vec3d{0, 0, 1}, UvAttributes{})
+          | kdl::value()},
         SurfaceAttributes{}));
+    }
+
+    SECTION("with an invalid UV attribute")
+    {
+      const auto p0 = vm::vec3d{0, 0, 4};
+      const auto p1 = vm::vec3d{1, 0, 4};
+      const auto p2 = vm::vec3d{0, -1, 4};
+      const auto nan = std::numeric_limits<float>::quiet_NaN();
+      const auto invalidUvAttributes = UvAttributes{{0, 0}, {1, 1}, nan};
+
+      // Standard format goes through ParaxialUvCoordSystem
+      CHECK(!BrushFace::create(
+        p0, p1, p2, "", invalidUvAttributes, SurfaceAttributes{}, MapFormat::Standard));
+
+      // Valve format goes through ParallelUvCoordSystem
+      CHECK(!BrushFace::create(
+        p0, p1, p2, "", invalidUvAttributes, SurfaceAttributes{}, MapFormat::Valve));
     }
   }
 
-  SECTION("materialUsageCount")
+  SECTION("createFromStandard")
+  {
+    const auto uvAttributes =
+      UvAttributes{.offset = {1, 2}, .scale = {3, 4}, .rotation = 30.0f};
+    const auto surfaceAttributes = SurfaceAttributes{.flags = 1};
+
+    SECTION("for a Standard format map")
+    {
+      const auto p0 = vm::vec3d{0, 0, 4};
+      const auto p1 = vm::vec3d{1, 0, 4};
+      const auto p2 = vm::vec3d{0, -1, 4};
+
+      const auto face =
+        BrushFace::createFromStandard(
+          p0, p1, p2, "material", uvAttributes, surfaceAttributes, MapFormat::Standard)
+        | kdl::value();
+
+      CHECK(face.materialName() == "material");
+      CHECK(face.uvCoordSystem().is<ParaxialUvCoordSystem>());
+      CHECK(face.uvAttributes() == uvAttributes);
+      CHECK(face.surfaceAttributes() == surfaceAttributes);
+    }
+
+    SECTION("for a Valve format map")
+    {
+      const auto p0 = vm::vec3d{0, 0, 4};
+      const auto p1 = vm::vec3d{1, 0, 4};
+      const auto p2 = vm::vec3d{0, -1, 4};
+
+      const auto face =
+        BrushFace::createFromStandard(
+          p0, p1, p2, "material", uvAttributes, surfaceAttributes, MapFormat::Valve)
+        | kdl::value();
+
+      CHECK(face.materialName() == "material");
+      CHECK(face.uvCoordSystem().is<ParallelUvCoordSystem>());
+      CHECK(face.uvAttributes() == uvAttributes);
+      CHECK(face.surfaceAttributes() == surfaceAttributes);
+    }
+
+    SECTION("keeps the Standard projection on a Valve format map")
+    {
+      using T = std::tuple<vm::vec3d, vm::vec3d, vm::vec3d>;
+
+      // the faces of a 64 unit cube, see
+      // https://github.com/TrenchBroom/TrenchBroom/issues/5580
+      const auto [p0, p1, p2] = GENERATE(values<T>({
+        {{0, 0, 0}, {0, 0, 64}, {64, 0, 0}},    // -Y
+        {{0, 64, 0}, {64, 64, 0}, {0, 64, 64}}, // +Y
+        {{0, 0, 0}, {0, 64, 0}, {0, 0, 64}},    // -X
+        {{64, 0, 0}, {64, 0, 64}, {64, 64, 0}}, // +X
+        {{0, 0, 0}, {64, 0, 0}, {0, 64, 0}},    // -Z
+        {{0, 0, 64}, {0, 64, 64}, {64, 0, 64}}, // +Z
+      }));
+
+      CAPTURE(p0, p1, p2);
+
+      const auto standardFace =
+        BrushFace::createFromStandard(
+          p0, p1, p2, "", uvAttributes, SurfaceAttributes{}, MapFormat::Standard)
+        | kdl::value();
+      const auto valveFace =
+        BrushFace::createFromStandard(
+          p0, p1, p2, "", uvAttributes, SurfaceAttributes{}, MapFormat::Valve)
+        | kdl::value();
+
+      CHECK(valveFace.uAxis() == vm::approx{standardFace.uAxis()});
+      CHECK(valveFace.vAxis() == vm::approx{standardFace.vAxis()});
+    }
+
+    SECTION("with an extreme scale")
+    {
+      const auto p0 = vm::vec3d{0, 0, 4};
+      const auto p1 = vm::vec3d{1, 0, 4};
+      const auto p2 = vm::vec3d{0, -1, 4};
+
+      const auto extremeUvAttributes = UvAttributes{{0, 0}, {1e30f, 1e30f}, 0.0f};
+
+      // converting from Paraxial to Parallel preserves the (here, extreme) UV attributes
+      CHECK(!BrushFace::createFromStandard(
+        p0, p1, p2, "", extremeUvAttributes, SurfaceAttributes{}, MapFormat::Valve));
+    }
+  }
+
+  SECTION("createFromValve")
   {
     const auto p0 = vm::vec3d{0, 0, 4};
     const auto p1 = vm::vec3d{1, 0, 4};
     const auto p2 = vm::vec3d{0, -1, 4};
+    const auto uvAttributes = UvAttributes{.offset = {1, 2}, .scale = {3, 4}};
+
+    SECTION("for a Valve format map")
+    {
+      const auto uAxis = vm::vec3d{0.6, 0.8, 0};
+      const auto vAxis = vm::vec3d{0.8, -0.6, 0};
+
+      const auto face = BrushFace::createFromValve(
+                          p0,
+                          p1,
+                          p2,
+                          "material",
+                          uvAttributes,
+                          SurfaceAttributes{},
+                          uAxis,
+                          vAxis,
+                          MapFormat::Valve)
+                        | kdl::value();
+
+      CHECK(face.materialName() == "material");
+      CHECK(face.uvCoordSystem().is<ParallelUvCoordSystem>());
+      CHECK(face.uvAttributes() == uvAttributes);
+      CHECK(face.uAxis() == uAxis);
+      CHECK(face.vAxis() == vAxis);
+    }
+
+    SECTION("for a Standard format map")
+    {
+      const auto uAxis = vm::vec3d{0.6, 0.8, 0};
+      const auto vAxis = vm::vec3d{0.8, -0.6, 0};
+
+      const auto valveFace = BrushFace::createFromValve(
+                               p0,
+                               p1,
+                               p2,
+                               "material",
+                               uvAttributes,
+                               SurfaceAttributes{},
+                               uAxis,
+                               vAxis,
+                               MapFormat::Valve)
+                             | kdl::value();
+      const auto face = BrushFace::createFromValve(
+                          p0,
+                          p1,
+                          p2,
+                          "material",
+                          uvAttributes,
+                          SurfaceAttributes{},
+                          uAxis,
+                          vAxis,
+                          MapFormat::Standard)
+                        | kdl::value();
+
+      CHECK(face.materialName() == "material");
+      CHECK(face.uvCoordSystem().is<ParaxialUvCoordSystem>());
+
+      // the UV axes are converted to paraxial UV attributes that preserve the UVs
+      for (const auto& point : {p0, p1, p2, vm::vec3d{10, 20, 4}})
+      {
+        CAPTURE(point);
+        CHECK(face.uvCoords(point) == vm::approx{valveFace.uvCoords(point), 0.001f});
+      }
+    }
+
+    SECTION("with degenerate axes")
+    {
+      const auto uAxis = vm::vec3d{1, 0, 0};
+
+      // Valve format passes the axes through to ParallelUvCoordSystem unchanged
+      CHECK(!BrushFace::createFromValve(
+        p0,
+        p1,
+        p2,
+        "",
+        UvAttributes{},
+        SurfaceAttributes{},
+        uAxis,
+        uAxis,
+        MapFormat::Valve));
+    }
+  }
+
+  SECTION("setMaterialName")
+  {
+    auto face = createHorizontalFace(MapFormat::Standard);
+    REQUIRE(face.materialName() == "");
+
+    SECTION("returns true if the material name changed")
+    {
+      CHECK(face.setMaterialName("material"));
+      CHECK(face.materialName() == "material");
+    }
+
+    SECTION("returns false if the material name did not change")
+    {
+      CHECK(!face.setMaterialName(""));
+      CHECK(face.materialName() == "");
+    }
+  }
+
+  SECTION("setMaterial")
+  {
     auto material =
       gl::Material{"testMaterial", gl::createTextureResource(gl::Texture{64, 64})};
     auto material2 =
       gl::Material{"testMaterial2", gl::createTextureResource(gl::Texture{64, 64})};
 
+    auto face = BrushFace::create(
+                  {0, 0, 4},
+                  {1, 0, 4},
+                  {0, -1, 4},
+                  "",
+                  UvAttributes{},
+                  SurfaceAttributes{},
+                  MapFormat::Standard)
+                | kdl::value();
     CHECK(material.usageCount() == 0u);
     CHECK(material2.usageCount() == 0u);
 
+    face.setMaterial(&material);
+    CHECK(material.usageCount() == 1u);
+    CHECK(material2.usageCount() == 0u);
+
+    // set a different material
+    face.setMaterial(&material2);
+    CHECK(material.usageCount() == 0u);
+    CHECK(material2.usageCount() == 1u);
+
+    // set the same material
+    face.setMaterial(&material2);
+    CHECK(material2.usageCount() == 1u);
+  }
+
+  SECTION("resolvedSurfaceContents")
+  {
+    auto material =
+      createMaterial(gl::Q2EmbeddedDefaults{.flags = 1, .contents = 2, .value = 3});
+    auto face = createHorizontalFace(MapFormat::Quake2);
+
+    SECTION("returns the face's contents if it has any")
     {
-      // test constructor
-      auto face = BrushFace::create(
-                    p0,
-                    p1,
-                    p2,
-                    "",
-                    UvCoordSystem{ParaxialUvCoordSystem{p0, p1, p2, UvAttributes{}}},
-                    SurfaceAttributes{})
-                  | kdl::value();
-      CHECK(material.usageCount() == 0u);
-
-      // test setMaterial
       face.setMaterial(&material);
-      CHECK(material.usageCount() == 1u);
-      CHECK(material2.usageCount() == 0u);
-
-      {
-        // test copy constructor
-        const auto clone = face;
-        CHECK(material.usageCount() == 2u);
-      }
-
-      // test destructor
-      CHECK(material.usageCount() == 1u);
-
-      // test setMaterial with different material
-      face.setMaterial(&material2);
-      CHECK(material.usageCount() == 0u);
-      CHECK(material2.usageCount() == 1u);
-
-      // test setMaterial with the same material
-      face.setMaterial(&material2);
-      CHECK(material2.usageCount() == 1u);
+      face.setSurfaceAttributes({.contents = 4});
+      CHECK(face.resolvedSurfaceContents() == 4);
     }
 
-    CHECK(material.usageCount() == 0u);
-    CHECK(material2.usageCount() == 0u);
+    SECTION("returns the material's default contents if the face has none")
+    {
+      face.setMaterial(&material);
+      CHECK(face.resolvedSurfaceContents() == 2);
+    }
+
+    SECTION("returns 0 if the face has no contents and no material")
+    {
+      CHECK(face.resolvedSurfaceContents() == 0);
+    }
+  }
+
+  SECTION("resolvedSurfaceFlags")
+  {
+    auto material =
+      createMaterial(gl::Q2EmbeddedDefaults{.flags = 1, .contents = 2, .value = 3});
+    auto face = createHorizontalFace(MapFormat::Quake2);
+
+    SECTION("returns the face's flags if it has any")
+    {
+      face.setMaterial(&material);
+      face.setSurfaceAttributes({.flags = 4});
+      CHECK(face.resolvedSurfaceFlags() == 4);
+    }
+
+    SECTION("returns the material's default flags if the face has none")
+    {
+      face.setMaterial(&material);
+      CHECK(face.resolvedSurfaceFlags() == 1);
+    }
+
+    SECTION("returns 0 if the face has no flags and no material")
+    {
+      CHECK(face.resolvedSurfaceFlags() == 0);
+    }
+  }
+
+  SECTION("resolvedSurfaceValue")
+  {
+    auto material =
+      createMaterial(gl::Q2EmbeddedDefaults{.flags = 1, .contents = 2, .value = 3});
+    auto face = createHorizontalFace(MapFormat::Quake2);
+
+    SECTION("returns the face's value if it has one")
+    {
+      face.setMaterial(&material);
+      face.setSurfaceAttributes({.value = 4.0f});
+      CHECK(face.resolvedSurfaceValue() == 4.0f);
+    }
+
+    SECTION("returns the material's default value if the face has none")
+    {
+      face.setMaterial(&material);
+      CHECK(face.resolvedSurfaceValue() == 3.0f);
+    }
+
+    SECTION("returns 0 if the face has no value and no material")
+    {
+      CHECK(face.resolvedSurfaceValue() == 0.0f);
+    }
   }
 
   SECTION("projectedArea")
@@ -635,30 +1060,100 @@ TEST_CASE("BrushFace")
     }
   }
 
-  SECTION("setUvAttributes rotates the UV axes (paraxial)")
+  SECTION("coplanarWith")
   {
-    const auto worldBounds = vm::bbox3d{8192.0};
-    const gl::Material material(
-      "testMaterial", gl::createTextureResource(gl::Texture{64, 64}));
+    const auto cube =
+      BrushBuilder{MapFormat::Standard, vm::bbox3d{8192.0}}.createCube(128.0, "")
+      | kdl::value();
+    const auto faceIndex = cube.findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(faceIndex);
+    const auto& face = cube.face(*faceIndex);
 
-    auto builder = BrushBuilder{MapFormat::Standard, worldBounds};
-    auto cube = builder.createCube(128.0, "") | kdl::value();
-    auto& face = cube.faces().front();
+    CHECK(face.coplanarWith(face.boundary()));
 
-    // This face's UV normal is in the same direction as the face normal
-    const auto uvNormal = vm::normalize(vm::cross(face.uAxis(), face.vAxis()));
+    // a parallel plane
+    CHECK(!face.coplanarWith(vm::plane3d{65.0, vm::vec3d{0, 0, 1}}));
 
-    const auto rot45 = vm::quatd{uvNormal, vm::to_radians(45.0)};
-    const auto newXAxis = vm::vec3d{rot45 * face.uAxis()};
-    const auto newYAxis = vm::vec3d{rot45 * face.vAxis()};
+    // a plane through the face's center, but with a different normal
+    CHECK(!face.coplanarWith(
+      vm::plane3d{face.center(), vm::normalize(vm::vec3d{0.1, 0, 1})}));
 
-    face.setUvAttributes({.rotation = -45.0f});
-
-    CHECK(face.uAxis() == vm::approx{newXAxis});
-    CHECK(face.vAxis() == vm::approx{newYAxis});
+    // the inverted plane
+    CHECK(!face.coplanarWith(face.boundary().flip()));
   }
 
-  SECTION("transform preserves UV alignment when locked")
+  SECTION("setUvAttributes")
+  {
+    SECTION("rotates the UV axes (paraxial)")
+    {
+      const auto worldBounds = vm::bbox3d{8192.0};
+      const gl::Material material(
+        "testMaterial", gl::createTextureResource(gl::Texture{64, 64}));
+
+      auto builder = BrushBuilder{MapFormat::Standard, worldBounds};
+      auto cube = builder.createCube(128.0, "") | kdl::value();
+      auto& face = cube.faces().front();
+
+      // This face's UV normal is in the same direction as the face normal
+      const auto uvNormal = vm::normalize(vm::cross(face.uAxis(), face.vAxis()));
+
+      const auto rot45 = vm::quatd{uvNormal, vm::to_radians(45.0)};
+      const auto newXAxis = vm::vec3d{rot45 * face.uAxis()};
+      const auto newYAxis = vm::vec3d{rot45 * face.vAxis()};
+
+      REQUIRE(face.setUvAttributes({.rotation = -45.0f}).is_success());
+
+      CHECK(face.uAxis() == vm::approx{newXAxis});
+      CHECK(face.vAxis() == vm::approx{newYAxis});
+    }
+  }
+
+  SECTION("copyAttributes")
+  {
+    const auto mapFormat = GENERATE(MapFormat::Standard, MapFormat::Valve);
+    CAPTURE(mapFormat);
+
+    const auto source =
+      BrushFace::create(
+        {0, 0, 64},
+        {0, 1, 64},
+        {1, 0, 64},
+        "source",
+        UvAttributes{.offset = {7, 3}, .scale = {0.5f, 2.0f}, .rotation = 30.0f},
+        SurfaceAttributes{.flags = 4},
+        mapFormat)
+      | kdl::value();
+
+    const auto p0 = vm::vec3d{48, 0, 0};
+    const auto p1 = vm::vec3d{48, 64, 0};
+    const auto p2 = vm::vec3d{0, 0, 48};
+
+    auto face =
+      BrushFace::create(p0, p1, p2, "", UvAttributes{}, SurfaceAttributes{}, mapFormat)
+      | kdl::value();
+    REQUIRE(face.copyAttributes(source).is_success());
+
+    SECTION("copies the material and the UV and surface attributes")
+    {
+      CHECK(face.materialName() == "source");
+      CHECK(face.uvAttributes() == source.uvAttributes());
+      CHECK(face.surfaceAttributes() == source.surfaceAttributes());
+    }
+
+    // https://github.com/TrenchBroom/TrenchBroom/issues/5583
+    SECTION("rotates the UV axes to match the copied rotation")
+    {
+      const auto expected =
+        BrushFace::create(
+          p0, p1, p2, "", source.uvAttributes(), SurfaceAttributes{}, mapFormat)
+        | kdl::value();
+
+      CHECK(face.uAxis() == vm::approx{expected.uAxis()});
+      CHECK(face.vAxis() == vm::approx{expected.vAxis()});
+    }
+  }
+
+  SECTION("transform")
   {
     SECTION("paraxial UV coordinate system")
     {
@@ -697,231 +1192,342 @@ TEST_CASE("BrushFace")
       checkAlignmentLockOffWithVerticalFlip(cube);
       checkAlignmentLockOffWithScale(cube);
     }
-  }
 
-  // https://github.com/TrenchBroom/TrenchBroom/issues/2001
-  SECTION("rotateUv (Valve format)")
-  {
-    const auto data = R"(
-{
-  "classname" "worldspawn"
-  {
-    ( 24 8 48 ) ( 32 16 -16 ) ( 24 -8 48 ) tlight11 [ 0 1 0 0 ] [ 0 0 -1 56 ] -0 1 1
-    ( 8 -8 48 ) ( -0 -16 -16 ) ( 8 8 48 ) tlight11 [ 0 1 0 0 ] [ 0 0 -1 56 ] -0 1 1
-    ( 8 8 48 ) ( -0 16 -16 ) ( 24 8 48 ) tlight11 [ 1 0 0 -0 ] [ 0 0 -1 56 ] -0 1 1
-    ( 24 -8 48 ) ( 32 -16 -16 ) ( 8 -8 48 ) tlight11 [ 1 0 0 0 ] [ 0 0 -1 56 ] -0 1 1
-    ( 8 -8 48 ) ( 8 8 48 ) ( 24 -8 48 ) tlight11 [ 1 0 0 0 ] [ 0 -1 0 48 ] -0 1 1
-    ( -0 16 -16 ) ( -0 -16 -16 ) ( 32 16 -16 ) tlight11 [ -1 0 0 -0 ] [ 0 -1 0 48 ] -0 1 1
-  }
-}
-)";
-
-    const auto worldBounds = vm::bbox3d{4096.0};
-
-    auto status = TestParserStatus{};
-    auto nodes =
-      NodeReader::read(data, MapFormat::Valve, worldBounds, {}, status, taskManager);
-    REQUIRE(nodes);
-
-    auto* pyramidLight = dynamic_cast<BrushNode*>(nodes.value().at(0)->children().at(0));
-    REQUIRE(pyramidLight != nullptr);
-
-    auto brush = pyramidLight->brush();
-
-    // find the faces
-    BrushFace* negXFace = nullptr;
-    for (auto& face : brush.faces())
+    // https://github.com/TrenchBroom/TrenchBroom/issues/5582
+    SECTION("parallel UV coordinate system keeps the rotation when translated")
     {
-      if (vm::get_abs_max_component_axis(face.boundary().normal) == vm::vec3d{-1, 0, 0})
+      const auto worldBounds = vm::bbox3d{8192.0};
+      auto builder = BrushBuilder{MapFormat::Valve, worldBounds};
+      auto cube = builder.createCube(128.0, "") | kdl::value();
+
+      for (auto& face : cube.faces())
       {
-        REQUIRE(negXFace == nullptr);
-        negXFace = &face;
+        REQUIRE(face.setUvAttributes({.rotation = 30.0f}).is_success());
+        REQUIRE(face.transform(vm::translation_matrix(vm::vec3d{16, 32, 8}), true));
+        CHECK(face.uvAttributes().rotation == vm::approx{30.0f});
       }
     }
-    REQUIRE(negXFace != nullptr);
 
-    CHECK(negXFace->uAxis() == vm::vec3d{0, 1, 0});
-    CHECK(negXFace->vAxis() == vm::vec3d{0, 0, -1});
-
-    // This face's UV normal is in the same direction as the face normal
-    const auto uvNormal = vm::normalize(vm::cross(negXFace->uAxis(), negXFace->vAxis()));
-    CHECK(vm::dot(uvNormal, vm::vec3d{negXFace->boundary().normal}) > 0.0);
-
-    const auto rot45 = vm::quatd{uvNormal, vm::to_radians(45.0)};
-    const auto newXAxis = vm::vec3d{rot45 * negXFace->uAxis()};
-    const auto newYAxis = vm::vec3d{rot45 * negXFace->vAxis()};
-
-    // Rotate by 45 degrees CCW
-    CHECK(negXFace->uvAttributes().rotation == vm::approx{0.0f});
-    negXFace->rotateUv(45.0);
-    CHECK(negXFace->uvAttributes().rotation == vm::approx{45.0f});
-
-    CHECK(negXFace->uAxis() == vm::approx{newXAxis});
-    CHECK(negXFace->vAxis() == vm::approx{newYAxis});
-
-    kdl::col_delete_all(nodes.value());
-  }
-
-  // https://github.com/TrenchBroom/TrenchBroom/issues/1995
-  SECTION("copyUvCoordSystemFromFace")
-  {
-    const auto data = R"(
-{
-  "classname" "worldspawn"
-  {
-    ( 24 8 48 ) ( 32 16 -16 ) ( 24 -8 48 ) tlight11 [ 0 1 0 0 ] [ 0 0 -1 56 ] -0 1 1
-    ( 8 -8 48 ) ( -0 -16 -16 ) ( 8 8 48 ) tlight11 [ 0 1 0 0 ] [ 0 0 -1 56 ] -0 1 1
-    ( 8 8 48 ) ( -0 16 -16 ) ( 24 8 48 ) tlight11 [ 1 0 0 -0 ] [ 0 0 -1 56 ] -0 1 1
-    ( 24 -8 48 ) ( 32 -16 -16 ) ( 8 -8 48 ) tlight11 [ 1 0 0 0 ] [ 0 0 -1 56 ] -0 1 1
-    ( 8 -8 48 ) ( 8 8 48 ) ( 24 -8 48 ) tlight11 [ 1 0 0 0 ] [ 0 -1 0 48 ] -0 1 1
-    ( -0 16 -16 ) ( -0 -16 -16 ) ( 32 16 -16 ) tlight11 [ -1 0 0 -0 ] [ 0 -1 0 48 ] -0 1 1
-  }
-}
-)";
-
-    const auto worldBounds = vm::bbox3d{4096.0};
-
-    auto status = TestParserStatus{};
-
-    auto nodes =
-      NodeReader::read(data, MapFormat::Valve, worldBounds, {}, status, taskManager);
-    REQUIRE(nodes);
-
-    auto* pyramidLight = dynamic_cast<BrushNode*>(nodes.value().at(0)->children().at(0));
-    REQUIRE(pyramidLight != nullptr);
-
-    auto brush = pyramidLight->brush();
-
-    // find the faces
-    BrushFace* negYFace = nullptr;
-    BrushFace* posXFace = nullptr;
-    for (auto& face : brush.faces())
+    SECTION("parallel UV coordinate system rotation follows the texture when rotated")
     {
-      if (vm::get_abs_max_component_axis(face.boundary().normal) == vm::vec3d{0, -1, 0})
-      {
-        REQUIRE(negYFace == nullptr);
-        negYFace = &face;
-      }
-      else if (
-        vm::get_abs_max_component_axis(face.boundary().normal) == vm::vec3d{1, 0, 0})
-      {
-        REQUIRE(posXFace == nullptr);
-        posXFace = &face;
-      }
-    }
-    REQUIRE(negYFace != nullptr);
-    REQUIRE(posXFace != nullptr);
-
-    CHECK(negYFace->uAxis() == vm::vec3d{1, 0, 0});
-    CHECK(negYFace->vAxis() == vm::vec3d{0, 0, -1});
-
-    auto snapshot = negYFace->takeUvCoordSystemSnapshot();
-
-    // copy texturing from the negYFace to posXFace using the rotation method
-    posXFace->copyUvCoordSystemFromFace(
-      *snapshot, negYFace->uvAttributes(), negYFace->boundary(), WrapStyle::Rotation);
-    CHECK(
-      posXFace->uAxis()
-      == vm::approx{
-        vm::vec3d{0.030303030303030123, 0.96969696969696961, -0.24242424242424243}});
-    CHECK(
-      posXFace->vAxis()
-      == vm::approx{
-        vm::vec3d{-0.0037296037296037088, -0.24242424242424243, -0.97016317016317011}});
-
-    // copy texturing from the negYFace to posXFace using the projection method
-    posXFace->copyUvCoordSystemFromFace(
-      *snapshot, negYFace->uvAttributes(), negYFace->boundary(), WrapStyle::Projection);
-    CHECK(posXFace->uAxis() == vm::approx{vm::vec3d{0, -1, 0}});
-    CHECK(posXFace->vAxis() == vm::approx{vm::vec3d{0, 0, -1}});
-
-    kdl::col_delete_all(nodes.value());
-  }
-
-  // https://github.com/TrenchBroom/TrenchBroom/issues/2315
-  SECTION("moveBoundary does not corrupt a 45-degree face")
-  {
-    const auto data = R"(
-// entity 0
+      // The UV normals of the -X, -Z and +Y faces point in the same direction as their
+      // face normals, the UV normals of the other faces point in the opposite direction
+      const auto data = R"(
 {
 "classname" "worldspawn"
-// brush 0
 {
-( 64 64 16 ) ( 64 64 17 ) ( 64 65 16 ) __TB_empty [ 0 1 0 0 ] [ 0 0 -1 0 ] 0 1 1
-( -64 -64 -16 ) ( -64 -64 -15 ) ( -63 -64 -16 ) __TB_empty [ 1 0 0 0 ] [ 0 0 -1 0 ] 0 1 1
-( 64 64 16 ) ( 64 65 16 ) ( 65 64 16 ) __TB_empty [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
-( -64 -64 -16 ) ( -63 -64 -16 ) ( -64 -63 -16 ) __TB_empty [ -1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
-( 32 -64 16 ) ( 48 -48 16 ) ( 48 -48 144 ) __TB_empty [ -0.707107 -0.707107 0 0 ] [ 0 0 -1 0 ] 0 1 1
+( 16 0 0 ) ( 16 1 0 ) ( 16 0 1 ) material [ 0 1 0 0 ] [ 0 0 -1 0 ] 0 1 1
+( 16 0 0 ) ( 16 0 1 ) ( 17 0 0 ) material [ 1 0 0 0 ] [ 0 0 -1 0 ] 0 1 1
+( 16 0 0 ) ( 17 0 0 ) ( 16 1 0 ) material [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
+( 80 64 64 ) ( 80 65 64 ) ( 81 64 64 ) material [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
+( 80 64 64 ) ( 81 64 64 ) ( 80 64 65 ) material [ 1 0 0 0 ] [ 0 0 -1 0 ] 0 1 1
+( 80 64 64 ) ( 80 64 65 ) ( 80 65 64 ) material [ 0 1 0 0 ] [ 0 0 -1 0 ] 0 1 1
 }
 }
 )";
 
-    const auto worldBounds = vm::bbox3d{4096.0};
+      const auto worldBounds = vm::bbox3d{8192.0};
 
-    auto status = TestParserStatus{};
+      auto status = TestParserStatus{};
+      auto nodes =
+        NodeReader::read(data, MapFormat::Valve, worldBounds, {}, status, taskManager);
+      REQUIRE(nodes);
 
-    auto nodes =
-      NodeReader::read(data, MapFormat::Valve, worldBounds, {}, status, taskManager);
-    REQUIRE(nodes);
+      auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().at(0)->children()[0]);
+      REQUIRE(brushNode != nullptr);
 
-    auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().at(0)->children().at(0));
-    CHECK(brushNode != nullptr);
+      auto brush = brushNode->brush();
+      for (auto& face : brush.faces())
+      {
+        REQUIRE(face.setUvAttributes({.rotation = 30.0f}).is_success());
+        const auto uAxis = face.uAxis();
+        const auto vAxis = face.vAxis();
 
-    auto brush = brushNode->brush();
+        const auto rotation =
+          vm::rotation_matrix(face.boundary().normal, vm::to_radians(15.0));
+        REQUIRE(face.transform(rotation, true));
 
-    // find the face
-    const auto angledFaceIndex =
-      brush.findFace(vm::vec3d{-0.70710678118654746, 0.70710678118654746, 0});
-    REQUIRE(angledFaceIndex);
-
-    CHECK(brush.moveBoundary(
-      worldBounds,
-      *angledFaceIndex,
-      vm::vec3d{-7.9999999999999973, 7.9999999999999973, 0},
-      true));
-
-    kdl::col_delete_all(nodes.value());
+        // setting the rotation back to its original value undoes the rotation
+        REQUIRE(face.setUvAttributes({.rotation = 30.0f}).is_success());
+        CHECK(face.uAxis() == vm::approx{uAxis});
+        CHECK(face.vAxis() == vm::approx{vAxis});
+      }
+    }
   }
 
-  SECTION("converting between Standard and Valve format preserves UVs")
+  SECTION("restoreUvCoordSystemSnapshot")
   {
-    const auto worldBounds = vm::bbox3d{4096.0};
+    auto face = createHorizontalFace(MapFormat::Valve);
+    const auto uAxis = face.uAxis();
+    const auto vAxis = face.vAxis();
 
-    auto standardBuilder = BrushBuilder{MapFormat::Standard, worldBounds};
+    const auto snapshot = face.takeUvCoordSystemSnapshot();
+    REQUIRE(snapshot);
 
-    auto material =
-      gl::Material{"testMaterial", gl::createTextureResource(gl::Texture{64, 64})};
+    REQUIRE(face.rotateUv(30.0f).is_success());
+    REQUIRE(face.uAxis() != uAxis);
 
-    const auto startingCube = standardBuilder.createCube(128.0, "")
-                              | kdl::transform([&](auto&& brush) {
-                                  for (size_t i = 0; i < brush.faceCount(); ++i)
-                                  {
-                                    auto& face = brush.face(i);
-                                    face.setMaterial(&material);
-                                  }
-                                  return std::forward<decltype(brush)>(brush);
-                                })
-                              | kdl::value();
+    face.restoreUvCoordSystemSnapshot(*snapshot);
+    CHECK(face.uAxis() == uAxis);
+    CHECK(face.vAxis() == vAxis);
+  }
 
-    auto testTransform = [&](const auto& transform) {
-      auto standardCube = startingCube;
-      REQUIRE(standardCube.transform(worldBounds, transform, true));
-      CHECK(standardCube.face(0).uvCoordSystem().is<ParaxialUvCoordSystem>());
+  SECTION("resetUvAxesToParaxial")
+  {
+    SECTION("resets parallel UV axes to the paraxial UV axes")
+    {
+      auto face = createHorizontalFace(MapFormat::Valve);
+      REQUIRE(face.rotateUv(30.0f).is_success());
 
-      const auto valveCube = standardCube.convertToParallel();
-      CHECK(valveCube.face(0).uvCoordSystem().is<ParallelUvCoordSystem>());
-      checkBrushUvsEqual(standardCube, valveCube);
+      face.resetUvAxesToParaxial();
+      CHECK(face.uAxis() == vm::approx{vm::vec3d{1, 0, 0}});
+      CHECK(face.vAxis() == vm::approx{vm::vec3d{0, -1, 0}});
+    }
 
-      const auto standardCubeRoundTrip = valveCube.convertToParaxial();
-      CHECK(standardCubeRoundTrip.face(0).uvCoordSystem().is<ParaxialUvCoordSystem>());
-      checkBrushUvsEqual(standardCube, standardCubeRoundTrip);
-    };
+    SECTION("does not change paraxial UV axes")
+    {
+      auto face = createHorizontalFace(MapFormat::Standard);
+      REQUIRE(face.rotateUv(30.0f).is_success());
+      const auto uAxis = face.uAxis();
+      const auto vAxis = face.vAxis();
 
-    // NOTE: intentionally include the shear/multi-axis rotations which won't work
-    // properly on Standard. We're not testing alignment lock, just generating interesting
-    // brushes to test Standard -> Valve -> Standard round trip, so it doesn't matter if
-    // alignment lock works.
-    doWithAlignmentLockTestTransforms(true, testTransform);
+      face.resetUvAxesToParaxial();
+      CHECK(face.uAxis() == uAxis);
+      CHECK(face.vAxis() == vAxis);
+    }
+  }
+
+  SECTION("translateUv")
+  {
+    auto face = createHorizontalFace(MapFormat::Standard);
+    REQUIRE(face.uAxis() == vm::approx{vm::vec3d{1, 0, 0}});
+    REQUIRE(face.vAxis() == vm::approx{vm::vec3d{0, -1, 0}});
+
+    // The U axis points along the camera's right axis, and the V axis points against
+    // the camera's up axis.
+    face.translateUv(vm::vec3d{0, 1, 0}, vm::vec3d{1, 0, 0}, vm::vec2f{2, 3});
+    CHECK(face.uvAttributes().offset == vm::vec2f{-2, 3});
+  }
+
+  SECTION("rotateUv")
+  {
+    // https://github.com/TrenchBroom/TrenchBroom/issues/2001
+    SECTION("rotates the UV axes of a slanted face (Valve format)")
+    {
+      const auto data = R"(
+{
+  "classname" "worldspawn"
+  {
+    ( 24 8 48 ) ( 32 16 -16 ) ( 24 -8 48 ) tlight11 [ 0 1 0 0 ] [ 0 0 -1 56 ] -0 1 1
+    ( 8 -8 48 ) ( -0 -16 -16 ) ( 8 8 48 ) tlight11 [ 0 1 0 0 ] [ 0 0 -1 56 ] -0 1 1
+    ( 8 8 48 ) ( -0 16 -16 ) ( 24 8 48 ) tlight11 [ 1 0 0 -0 ] [ 0 0 -1 56 ] -0 1 1
+    ( 24 -8 48 ) ( 32 -16 -16 ) ( 8 -8 48 ) tlight11 [ 1 0 0 0 ] [ 0 0 -1 56 ] -0 1 1
+    ( 8 -8 48 ) ( 8 8 48 ) ( 24 -8 48 ) tlight11 [ 1 0 0 0 ] [ 0 -1 0 48 ] -0 1 1
+    ( -0 16 -16 ) ( -0 -16 -16 ) ( 32 16 -16 ) tlight11 [ -1 0 0 -0 ] [ 0 -1 0 48 ] -0 1 1
+  }
+}
+)";
+
+      const auto worldBounds = vm::bbox3d{4096.0};
+
+      auto status = TestParserStatus{};
+      auto nodes =
+        NodeReader::read(data, MapFormat::Valve, worldBounds, {}, status, taskManager);
+      REQUIRE(nodes);
+
+      auto* pyramidLight = dynamic_cast<BrushNode*>(nodes.value().at(0)->children()[0]);
+      REQUIRE(pyramidLight != nullptr);
+
+      auto brush = pyramidLight->brush();
+
+      // find the faces
+      BrushFace* negXFace = nullptr;
+      for (auto& face : brush.faces())
+      {
+        if (vm::get_abs_max_component_axis(face.boundary().normal) == vm::vec3d{-1, 0, 0})
+        {
+          REQUIRE(negXFace == nullptr);
+          negXFace = &face;
+        }
+      }
+      REQUIRE(negXFace != nullptr);
+
+      CHECK(negXFace->uAxis() == vm::vec3d{0, 1, 0});
+      CHECK(negXFace->vAxis() == vm::vec3d{0, 0, -1});
+
+      // This face's UV normal is in the same direction as the face normal
+      const auto uvNormal =
+        vm::normalize(vm::cross(negXFace->uAxis(), negXFace->vAxis()));
+      CHECK(vm::dot(uvNormal, vm::vec3d{negXFace->boundary().normal}) > 0.0);
+
+      const auto rot45 = vm::quatd{uvNormal, vm::to_radians(45.0)};
+      const auto newXAxis = vm::vec3d{rot45 * negXFace->uAxis()};
+      const auto newYAxis = vm::vec3d{rot45 * negXFace->vAxis()};
+
+      // Rotate by 45 degrees CCW
+      CHECK(negXFace->uvAttributes().rotation == vm::approx{0.0f});
+      REQUIRE(negXFace->rotateUv(45.0).is_success());
+      CHECK(negXFace->uvAttributes().rotation == vm::approx{45.0f});
+
+      CHECK(negXFace->uAxis() == vm::approx{newXAxis});
+      CHECK(negXFace->vAxis() == vm::approx{newYAxis});
+    }
+  }
+
+  SECTION("shearUv")
+  {
+    SECTION("shears parallel UV axes")
+    {
+      auto face = createHorizontalFace(MapFormat::Valve);
+      REQUIRE(face.uAxis() == vm::approx{vm::vec3d{1, 0, 0}});
+      REQUIRE(face.vAxis() == vm::approx{vm::vec3d{0, -1, 0}});
+
+      face.shearUv(vm::vec2f{0.5f, 0.25f});
+      CHECK(face.uAxis() == vm::approx{vm::vec3d{1, -0.25, 0}});
+      CHECK(face.vAxis() == vm::approx{vm::vec3d{0.5, -1, 0}});
+    }
+
+    SECTION("does not change paraxial UV axes")
+    {
+      auto face = createHorizontalFace(MapFormat::Standard);
+      const auto uAxis = face.uAxis();
+      const auto vAxis = face.vAxis();
+
+      face.shearUv(vm::vec2f{0.5f, 0.25f});
+      CHECK(face.uAxis() == uAxis);
+      CHECK(face.vAxis() == vAxis);
+    }
+  }
+
+  SECTION("copyUvCoordSystemFromFace")
+  {
+    // https://github.com/TrenchBroom/TrenchBroom/issues/1995
+    SECTION("copies the UV axes from an angled face")
+    {
+      const auto data = R"(
+{
+  "classname" "worldspawn"
+  {
+    ( 24 8 48 ) ( 32 16 -16 ) ( 24 -8 48 ) tlight11 [ 0 1 0 0 ] [ 0 0 -1 56 ] -0 1 1
+    ( 8 -8 48 ) ( -0 -16 -16 ) ( 8 8 48 ) tlight11 [ 0 1 0 0 ] [ 0 0 -1 56 ] -0 1 1
+    ( 8 8 48 ) ( -0 16 -16 ) ( 24 8 48 ) tlight11 [ 1 0 0 -0 ] [ 0 0 -1 56 ] -0 1 1
+    ( 24 -8 48 ) ( 32 -16 -16 ) ( 8 -8 48 ) tlight11 [ 1 0 0 0 ] [ 0 0 -1 56 ] -0 1 1
+    ( 8 -8 48 ) ( 8 8 48 ) ( 24 -8 48 ) tlight11 [ 1 0 0 0 ] [ 0 -1 0 48 ] -0 1 1
+    ( -0 16 -16 ) ( -0 -16 -16 ) ( 32 16 -16 ) tlight11 [ -1 0 0 -0 ] [ 0 -1 0 48 ] -0 1 1
+  }
+}
+)";
+
+      const auto worldBounds = vm::bbox3d{4096.0};
+
+      auto status = TestParserStatus{};
+
+      auto nodes =
+        NodeReader::read(data, MapFormat::Valve, worldBounds, {}, status, taskManager);
+      REQUIRE(nodes);
+
+      auto* pyramidLight = dynamic_cast<BrushNode*>(nodes.value().at(0)->children()[0]);
+      REQUIRE(pyramidLight != nullptr);
+
+      auto brush = pyramidLight->brush();
+
+      // find the faces
+      BrushFace* negYFace = nullptr;
+      BrushFace* posXFace = nullptr;
+      for (auto& face : brush.faces())
+      {
+        if (vm::get_abs_max_component_axis(face.boundary().normal) == vm::vec3d{0, -1, 0})
+        {
+          REQUIRE(negYFace == nullptr);
+          negYFace = &face;
+        }
+        else if (
+          vm::get_abs_max_component_axis(face.boundary().normal) == vm::vec3d{1, 0, 0})
+        {
+          REQUIRE(posXFace == nullptr);
+          posXFace = &face;
+        }
+      }
+      REQUIRE(negYFace != nullptr);
+      REQUIRE(posXFace != nullptr);
+
+      CHECK(negYFace->uAxis() == vm::vec3d{1, 0, 0});
+      CHECK(negYFace->vAxis() == vm::vec3d{0, 0, -1});
+
+      auto snapshot = negYFace->takeUvCoordSystemSnapshot();
+
+      // copy texturing from the negYFace to posXFace using the rotation method
+      posXFace->copyUvCoordSystemFromFace(
+        *snapshot, negYFace->uvAttributes(), negYFace->boundary(), WrapStyle::Rotation);
+      CHECK(
+        posXFace->uAxis()
+        == vm::approx{
+          vm::vec3d{0.030303030303030123, 0.96969696969696961, -0.24242424242424243}});
+      CHECK(
+        posXFace->vAxis()
+        == vm::approx{
+          vm::vec3d{-0.0037296037296037088, -0.24242424242424243, -0.97016317016317011}});
+
+      // copy texturing from the negYFace to posXFace using the projection method
+      posXFace->copyUvCoordSystemFromFace(
+        *snapshot, negYFace->uvAttributes(), negYFace->boundary(), WrapStyle::Projection);
+      CHECK(posXFace->uAxis() == vm::approx{vm::vec3d{0, -1, 0}});
+      CHECK(posXFace->vAxis() == vm::approx{vm::vec3d{0, 0, -1}});
+    }
+  }
+
+  SECTION("convertToParaxial")
+  {
+    SECTION("preserves UVs of a face converted to parallel")
+    {
+      doWithTransformedStandardCubeFaces([](const BrushFace& standardFace) {
+        auto valveFace = standardFace;
+        REQUIRE(valveFace.convertToParallel());
+
+        auto standardFaceRoundTrip = valveFace;
+        REQUIRE(standardFaceRoundTrip.convertToParaxial());
+        CHECK(standardFaceRoundTrip.uvCoordSystem().is<ParaxialUvCoordSystem>());
+        checkFaceUvsEqual(standardFace, standardFaceRoundTrip);
+      });
+    }
+
+    SECTION("preserves UVs of rotated and scaled textures converted to parallel")
+    {
+      doWithRotatedAndScaledStandardCubeFaces(
+        {30.0f, 45.0f, 90.0f, 180.0f, 270.0f}, [](const BrushFace& standardFace) {
+          auto valveFace = standardFace;
+          REQUIRE(valveFace.convertToParallel());
+
+          auto standardFaceRoundTrip = valveFace;
+          REQUIRE(standardFaceRoundTrip.convertToParaxial());
+          checkFaceUvsEqual(standardFace, standardFaceRoundTrip);
+        });
+    }
+  }
+
+  SECTION("convertToParallel")
+  {
+    SECTION("preserves UVs")
+    {
+      doWithTransformedStandardCubeFaces([](const BrushFace& standardFace) {
+        REQUIRE(standardFace.uvCoordSystem().is<ParaxialUvCoordSystem>());
+
+        auto valveFace = standardFace;
+        REQUIRE(valveFace.convertToParallel());
+        CHECK(valveFace.uvCoordSystem().is<ParallelUvCoordSystem>());
+        checkFaceUvsEqual(standardFace, valveFace);
+      });
+    }
+
+    SECTION("preserves UVs of rotated and scaled textures")
+    {
+      doWithRotatedAndScaledStandardCubeFaces(
+        {2.0f, 30.0f, 45.0f, 90.0f, 180.0f, 270.0f}, [](const BrushFace& standardFace) {
+          auto valveFace = standardFace;
+          REQUIRE(valveFace.convertToParallel());
+          checkFaceUvsEqual(standardFace, valveFace);
+        });
+    }
   }
 
   SECTION("flipUv")
@@ -951,7 +1557,7 @@ TEST_CASE("BrushFace")
       NodeReader::read(data, MapFormat::Valve, worldBounds, {}, status, taskManager);
     REQUIRE(nodes);
 
-    auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().at(0)->children().at(0));
+    auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().at(0)->children()[0]);
     REQUIRE(brushNode != nullptr);
 
     auto brush = brushNode->brush();
@@ -966,6 +1572,12 @@ TEST_CASE("BrushFace")
       SECTION("Left flip")
       {
         face.flipUv(cameraUp, cameraRight, vm::direction::left);
+        CHECK(face.uvAttributes().scale == vm::vec2f{-1, 1});
+      }
+
+      SECTION("Right flip")
+      {
+        face.flipUv(cameraUp, cameraRight, vm::direction::right);
         CHECK(face.uvAttributes().scale == vm::vec2f{-1, 1});
       }
 
@@ -993,6 +1605,186 @@ TEST_CASE("BrushFace")
         CHECK(face.uvAttributes().scale == vm::vec2f{-1, 1});
       }
     }
+  }
+
+  SECTION("invert")
+  {
+    auto face = createHorizontalFace(MapFormat::Standard);
+    const auto points = face.points();
+    const auto boundary = face.boundary();
+
+    face.invert();
+    CHECK(face.boundary() == boundary.flip());
+    CHECK(face.points() == BrushFace::Points{points[0], points[2], points[1]});
+  }
+
+  SECTION("updatePointsFromVertices")
+  {
+    auto cube =
+      BrushBuilder{MapFormat::Standard, vm::bbox3d{8192.0}}.createCube(128.0, "")
+      | kdl::value();
+    const auto faceIndex = cube.findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(faceIndex);
+    auto& face = cube.face(*faceIndex);
+
+    const auto boundary = face.boundary();
+    const auto vertexPositions = face.vertexPositions();
+    REQUIRE(!kdl::ranges::contains(vertexPositions, face.points()[1]));
+
+    REQUIRE(face.updatePointsFromVertices().is_success());
+    CHECK(face.boundary() == boundary);
+    for (const auto& point : face.points())
+    {
+      CHECK(kdl::ranges::contains(vertexPositions, point));
+    }
+  }
+
+  SECTION("projectToBoundaryMatrix")
+  {
+    SECTION("projects along the paraxial UV normal")
+    {
+      const auto face = createSlantedFace(MapFormat::Standard);
+      CHECK(
+        face.projectToBoundaryMatrix() * vm::vec3d{10, 20, 100}
+        == vm::approx{vm::vec3d{10, 20, 69}});
+    }
+
+    SECTION("projects along the parallel UV normal")
+    {
+      // the parallel UV normal is the inverted face normal
+      const auto face = createSlantedFace(MapFormat::Valve);
+      CHECK(
+        face.projectToBoundaryMatrix() * vm::vec3d{10, 20, 100}
+        == vm::approx{vm::vec3d{22.4, 20, 75.2}});
+    }
+  }
+
+  SECTION("toUvCoordSystemMatrix")
+  {
+    const auto uvAttributes =
+      UvAttributes{.offset = {7, 3}, .scale = {0.5f, 2.0f}, .rotation = 30.0f};
+    const auto face = createSlantedFace(MapFormat::Standard, uvAttributes);
+    const auto point = vm::vec3d{10, 20, 69};
+
+    const auto uvPoint =
+      face.toUvCoordSystemMatrix(uvAttributes.offset, uvAttributes.scale) * point;
+    CHECK(vm::vec2f{uvPoint.xy()} == vm::approx{face.uvCoords(point)});
+    CHECK(uvPoint.z() == 0.0);
+  }
+
+  SECTION("fromUvCoordSystemMatrix")
+  {
+    const auto uvAttributes =
+      UvAttributes{.offset = {7, 3}, .scale = {0.5f, 2.0f}, .rotation = 30.0f};
+    const auto face = createSlantedFace(MapFormat::Standard, uvAttributes);
+    const auto toUv = face.toUvCoordSystemMatrix(uvAttributes.offset, uvAttributes.scale);
+    const auto fromUv =
+      face.fromUvCoordSystemMatrix(uvAttributes.offset, uvAttributes.scale);
+
+    // maps UV coordinates back onto the face plane
+    const auto point = vm::vec3d{10, 20, 69};
+    CHECK(fromUv * (toUv * point) == vm::approx{point});
+  }
+
+  SECTION("vertexCount")
+  {
+    const auto cube =
+      BrushBuilder{MapFormat::Standard, vm::bbox3d{8192.0}}.createCube(128.0, "")
+      | kdl::value();
+    const auto faceIndex = cube.findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(faceIndex);
+    const auto& face = cube.face(*faceIndex);
+
+    CHECK(face.vertexCount() == 4u);
+  }
+
+  SECTION("edges")
+  {
+    const auto cube =
+      BrushBuilder{MapFormat::Standard, vm::bbox3d{8192.0}}.createCube(128.0, "")
+      | kdl::value();
+    const auto faceIndex = cube.findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(faceIndex);
+    const auto& face = cube.face(*faceIndex);
+
+    const auto edges = face.edges() | kdl::ranges::to<std::vector>();
+    const auto hasEdge = [&](const vm::vec3d& position1, const vm::vec3d& position2) {
+      return std::ranges::any_of(edges, [&](const auto* edge) {
+        return edge->hasPositions(position1, position2);
+      });
+    };
+
+    CHECK(edges.size() == 4u);
+    CHECK(hasEdge({-64, -64, 64}, {64, -64, 64}));
+    CHECK(hasEdge({64, -64, 64}, {64, 64, 64}));
+    CHECK(hasEdge({64, 64, 64}, {-64, 64, 64}));
+    CHECK(hasEdge({-64, 64, 64}, {-64, -64, 64}));
+  }
+
+  SECTION("hasVertices")
+  {
+    const auto cube =
+      BrushBuilder{MapFormat::Standard, vm::bbox3d{8192.0}}.createCube(128.0, "")
+      | kdl::value();
+    const auto faceIndex = cube.findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(faceIndex);
+    const auto& face = cube.face(*faceIndex);
+
+    const auto polygon = face.polygon();
+    CHECK(face.hasVertices(polygon));
+
+    // the vertices must be in the same order
+    auto reversedVertices = polygon.vertices();
+    std::ranges::reverse(reversedVertices);
+    CHECK(!face.hasVertices(vm::polygon3d{reversedVertices}));
+
+    // the vertices must be equal up to the given epsilon
+    CHECK(!face.hasVertices(polygon.translate(vm::vec3d{0, 0, 0.01})));
+    CHECK(face.hasVertices(polygon.translate(vm::vec3d{0, 0, 0.01}), 0.1));
+  }
+
+  SECTION("polygon")
+  {
+    const auto cube =
+      BrushBuilder{MapFormat::Standard, vm::bbox3d{8192.0}}.createCube(128.0, "")
+      | kdl::value();
+    const auto faceIndex = cube.findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(faceIndex);
+    const auto& face = cube.face(*faceIndex);
+
+    CHECK_THAT(
+      face.polygon().vertices(),
+      Catch::Matchers::UnorderedEquals(std::vector<vm::vec3d>{
+        {-64, -64, 64},
+        {64, -64, 64},
+        {64, 64, 64},
+        {-64, 64, 64},
+      }));
+  }
+
+  SECTION("intersectWithRay")
+  {
+    const auto cube =
+      BrushBuilder{MapFormat::Standard, vm::bbox3d{8192.0}}.createCube(128.0, "")
+      | kdl::value();
+    const auto faceIndex = cube.findFace(vm::vec3d{0, 0, 1});
+    REQUIRE(faceIndex);
+    const auto& face = cube.face(*faceIndex);
+
+    // a ray hitting the front of the face
+    CHECK(
+      face.intersectWithRay(vm::ray3d{vm::vec3d{0, 0, 128}, vm::vec3d{0, 0, -1}})
+      == 64.0);
+
+    // a ray hitting the back of the face
+    CHECK(
+      face.intersectWithRay(vm::ray3d{vm::vec3d{0, 0, 0}, vm::vec3d{0, 0, 1}})
+      == std::nullopt);
+
+    // a ray missing the face
+    CHECK(
+      face.intersectWithRay(vm::ray3d{vm::vec3d{100, 0, 128}, vm::vec3d{0, 0, -1}})
+      == std::nullopt);
   }
 }
 

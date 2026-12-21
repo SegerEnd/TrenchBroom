@@ -24,6 +24,7 @@
 #include "gl/Camera.h"
 #include "gl/GlInterface.h"
 #include "gl/Material.h"
+#include "gl/MaterialRenderFunc.h"
 #include "gl/PrimType.h"
 #include "gl/Shaders.h"
 #include "gl/Texture.h"
@@ -136,6 +137,8 @@ private:
     shader.set("GridDivider", vm::vec2f{m_helper.subDivisions()});
     shader.set("CameraZoom", m_helper.camera().zoom());
     shader.set("Material", 0);
+
+    gl::setAlphaFuncUniforms(shader, material);
 
     if (m_vertexArray.setup(gl, shader.program()))
     {
@@ -321,7 +324,7 @@ void UvView::renderMaterial(render::RenderContext&, render::RenderBatch& renderB
 {
   if (getTexture(m_helper.face()->material()))
   {
-    renderBatch.addOneShot(new RenderMaterial{m_helper});
+    renderBatch.addOneShot(std::make_unique<RenderMaterial>(m_helper));
   }
 }
 

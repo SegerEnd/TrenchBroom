@@ -24,9 +24,11 @@
 
 #include "kd/contracts.h"
 #include "kd/reflection_impl.h"
+#include "kd/result.h"
 
 #include "vm/mat.h"
 #include "vm/mat_ext.h"
+#include "vm/plane.h"
 #include "vm/vec.h"
 #include "vm/vec_io.h" // IWYU pragma: keep
 
@@ -70,28 +72,6 @@ std::tuple<vm::vec3d, vm::vec3d> applyRotation(
 
 kdl_reflect_impl(ParallelUvCoordSystem);
 
-/**
- * Constructs a parallel tex coord system where the texture is projected form the face
- * plane
- *
- * @param point0 a point defining the face plane
- * @param point1 a point defining the face plane
- * @param point2 a point defining the face plane
- * @param uvAttributes face attributes
- */
-ParallelUvCoordSystem::ParallelUvCoordSystem(
-  const vm::vec3d& point0,
-  const vm::vec3d& point1,
-  const vm::vec3d& point2,
-  const UvAttributes& uvAttributes)
-  : m_uvAttributes{uvAttributes}
-{
-  const auto normal = vm::normalize(vm::cross(point2 - point0, point1 - point0));
-  std::tie(m_uAxis, m_vAxis) = computeInitialAxes(normal);
-  std::tie(m_uAxis, m_vAxis) =
-    applyRotation(uAxis(), vAxis(), normal, double(uvAttributes.rotation));
-}
-
 ParallelUvCoordSystem::ParallelUvCoordSystem(
   const vm::vec3d& uAxis, const vm::vec3d& vAxis, const UvAttributes& uvAttributes)
   : m_uAxis{uAxis}
@@ -100,14 +80,49 @@ ParallelUvCoordSystem::ParallelUvCoordSystem(
 {
 }
 
-ParallelUvCoordSystem ParallelUvCoordSystem::fromParaxial(
+Result<ParallelUvCoordSystem> ParallelUvCoordSystem::createFromPoints(
   const vm::vec3d& point0,
   const vm::vec3d& point1,
   const vm::vec3d& point2,
   const UvAttributes& uvAttributes)
 {
-  const auto tempParaxial = ParaxialUvCoordSystem{point0, point1, point2, uvAttributes};
-  return ParallelUvCoordSystem{tempParaxial.uAxis(), tempParaxial.vAxis(), uvAttributes};
+  const auto normal = vm::plane_normal(point0, point1, point2);
+  if (!normal)
+  {
+    return Error{"Face points do not define a plane"};
+  }
+
+  auto [uAxis, vAxis] = computeInitialAxes(*normal);
+  std::tie(uAxis, vAxis) = applyRotation(
+    uAxis, vAxis, vm::cross(uAxis, vAxis), vm::to_radians(double(uvAttributes.rotation)));
+  return createFromAxes(uAxis, vAxis, uvAttributes);
+}
+
+Result<ParallelUvCoordSystem> ParallelUvCoordSystem::createFromAxes(
+  const vm::vec3d& uAxis, const vm::vec3d& vAxis, const UvAttributes& uvAttributes)
+{
+  if (!validateUvAttributes(
+        uvAttributes.offset, uvAttributes.scale, uvAttributes.rotation))
+  {
+    return Error{"UV attributes are invalid"};
+  }
+
+  const auto normal = vm::normalize(vm::cross(uAxis, vAxis));
+  return validateUvCoordSystem(uAxis, vAxis, normal, uvAttributes)
+         | kdl::transform(
+           [&]() { return ParallelUvCoordSystem{uAxis, vAxis, uvAttributes}; });
+}
+
+Result<ParallelUvCoordSystem> ParallelUvCoordSystem::createFromParaxial(
+  const vm::vec3d& point0,
+  const vm::vec3d& point1,
+  const vm::vec3d& point2,
+  const UvAttributes& uvAttributes)
+{
+  return ParaxialUvCoordSystem::createFromPoints(point0, point1, point2, uvAttributes)
+         | kdl::and_then([&](const auto& paraxial) {
+             return createFromAxes(paraxial.uAxis(), paraxial.vAxis(), uvAttributes);
+           });
 }
 
 const UvAttributes& ParallelUvCoordSystem::uvAttributes() const
@@ -389,8 +404,9 @@ float ParallelUvCoordSystem::computeRotationAngle(
 
   const auto nonTextureRotation = vm::quat{oldNormal, newNormal};
   const auto newUAxis = vm::normalize(rotationScale * uAxis());
-  const auto nonUAxis = vm::normalize(nonTextureRotation * vAxis());
-  const auto angle = vm::to_degrees(vm::measure_angle(nonUAxis, newUAxis, newNormal));
+  const auto nonUAxis = vm::normalize(nonTextureRotation * uAxis());
+  const auto rotationAxis = vm::dot(normal(), oldNormal) < 0.0 ? -newNormal : newNormal;
+  const auto angle = vm::to_degrees(vm::measure_angle(newUAxis, nonUAxis, rotationAxis));
   return float(angle);
 }
 

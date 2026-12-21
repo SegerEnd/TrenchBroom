@@ -1,0 +1,104 @@
+name: PR Build Feedback
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    # The first attempt of a PR run doesn't build anything, see ci.yml.
+    if: ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.run_attempt > 1 }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Add build results to the runci comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+
+            // workflow_run.pull_requests is empty for PRs from forks, so look up the PR by its head branch.
+            const pulls = await github.paginate(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: "open",
+              head: `${run.head_repository.owner.login}:${run.head_branch}`,
+            });
+            const pr = pulls.find((p) => p.head.sha === run.head_sha);
+            if (!pr) {
+              core.info(`No open PR with head ${run.head_sha} found; it was closed or has newer commits.`);
+              return;
+            }
+
+            // The runci command in pr-bot.yml adds the run URL to the comment that requested the run.
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: pr.number,
+            });
+            const comment = comments.findLast(
+              (c) => c.body.startsWith("@bot runci") && c.body.includes(run.html_url)
+            );
+            if (!comment) {
+              core.info(`Run ${run.id} was not requested by a comment.`);
+              return;
+            }
+
+            // Re-running only the failed jobs keeps the other jobs' results, so take the latest result of each job.
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+              owner,
+              repo,
+              run_id: run.id,
+              filter: "latest",
+            });
+            const builds = jobs
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((j) =>
+                j.conclusion === "success"
+                  ? `- ✅ [${j.name}](${j.html_url})`
+                  : `- ❌ [${j.name}](${j.html_url}) (${j.conclusion})`
+              );
+
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+              owner,
+              repo,
+              run_id: run.id,
+            });
+
+            // Re-runs keep the artifacts of earlier attempts, so only link the latest one for each name.
+            const latestArtifacts = new Map(
+              artifacts
+                .sort((a, b) => a.created_at.localeCompare(b.created_at))
+                .map((a) => [a.name, a])
+            );
+            const links = [...latestArtifacts.values()]
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((a) => `- [${a.name}](${run.html_url}/artifacts/${a.id})`);
+
+            const outcomes = {
+              success: "succeeded",
+              failure: "failed",
+              cancelled: "was cancelled",
+              timed_out: "timed out",
+            };
+            const outcome = outcomes[run.conclusion] ?? `finished (${run.conclusion})`;
+
+            await github.rest.issues.updateComment({
+              owner,
+              repo,
+              comment_id: comment.id,
+              body: [
+                "@bot runci",
+                "",
+                `CI run for ${run.head_sha} ${outcome}: ${run.html_url}`,
+                "",
+                "Builds:",
+                ...builds,
+                ...(links.length > 0 ? ["", "Artifacts:", ...links] : []),
+              ].join("\n"),
+            });

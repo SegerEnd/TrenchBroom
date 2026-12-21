@@ -26,18 +26,17 @@
 #include "gl/GlInterface.h"
 #include "gl/GlUtils.h"
 #include "gl/Material.h"
-#include "gl/MaterialManager.h"
+#include "gl/MaterialRenderFunc.h"
 #include "gl/PrimType.h"
 #include "gl/Shaders.h"
 #include "mdl/LightmapPreview.h"
+#include "mdl/MaterialManager.h"
 #include "mdl/SkyBox.h"
 #include "mdl/Tag.h"
 #include "mdl/TagAttribute.h"
 #include "mdl/TagManager.h"
 #include "prefs/Preferences.h"
 #include "render/RenderContext.h"
-
-#include "kd/vector_utils.h"
 
 #include <algorithm>
 #include <cstring>
@@ -69,13 +68,7 @@ gl::Texture createFullbrightAtlas()
   auto buffer = gl::TextureBuffer{3};
   std::memset(buffer.data(), 0xFF, buffer.size());
   return gl::Texture{
-    1,
-    1,
-    Color{RgbaF{}},
-    GL_RGB,
-    gl::TextureMask::Off,
-    gl::NoEmbeddedDefaults{},
-    std::move(buffer)};
+    1, 1, Color{RgbaF{}}, GL_RGB, gl::NoEmbeddedDefaults{}, std::move(buffer)};
 }
 
 gl::Texture createLightmapAtlas(const mdl::LightmapPreviewAtlas& atlas)
@@ -95,7 +88,6 @@ gl::Texture createLightmapAtlas(const mdl::LightmapPreviewAtlas& atlas)
     atlas.height,
     Color{RgbaF{}},
     GL_RGB,
-    gl::TextureMask::Off,
     gl::NoEmbeddedDefaults{},
     std::move(buffer)};
 }
@@ -118,7 +110,8 @@ bool isTransparentSurface(
 
   const auto& smartTags = tagManager.smartTags();
   return std::any_of(smartTags.begin(), smartTags.end(), [&](const auto& tag) {
-    return kdl::vec_contains(tag.attributes(), mdl::TagAttributes::Transparency)
+    return std::ranges::find(tag.attributes(), mdl::TagAttributes::Transparency)
+             != tag.attributes().end()
            && (tag.matchesMaterial(material)
                || (!surface.entityClassname.empty()
                    && tag.matchesClassname(surface.entityClassname)));
@@ -149,7 +142,7 @@ std::vector<gl::Texture> createLightmapAtlases(
 
 LightmapPreviewRenderer::LightmapPreviewRenderer(
   const mdl::LightmapPreview& preview,
-  const gl::MaterialManager& materialManager,
+  const mdl::MaterialManager& materialManager,
   const mdl::TagManager& tagManager)
   : m_lightmapAtlases{createLightmapAtlases(preview.atlases)}
 {
@@ -317,6 +310,17 @@ void LightmapPreviewRenderer::render(RenderContext& renderContext)
 
   for (const auto& batch : m_batches)
   {
+    // The editor draws the faces with real per-pixel blending itself, sorted by distance,
+    // see BrushRenderer. Whether a material blends can depend on its texture, which might
+    // not have been loaded yet when the batches were built.
+    if (
+      !batch.isSky && batch.material
+      && batch.material->effectiveBlendFunc().enable
+           == gl::MaterialBlendFunc::Enable::UseFactors)
+    {
+      continue;
+    }
+
     // the lightmaps of a map rarely fill more than one page, so this usually binds the
     // atlas once for all batches
     auto& lightmapAtlas = m_lightmapAtlases[batch.atlasIndex];
@@ -346,8 +350,7 @@ void LightmapPreviewRenderer::render(RenderContext& renderContext)
     shader.set("ApplyMaterial", applyMaterial);
     shader.set("Color", color);
     shader.set("MaterialSize", materialSize);
-    shader.set(
-      "EnableMasked", texture != nullptr && texture->mask() == gl::TextureMask::On);
+    gl::setAlphaFuncUniforms(shader, batch.material);
     shader.set("ApplySky", skyTexture != nullptr && batch.isSky);
 
     if (applyMaterial)

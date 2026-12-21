@@ -36,7 +36,11 @@
 #include "mdl/UvAlignment.h"
 #include "mdl/UvCoordSystem.h"
 
+#include "kd/result.h"
+
 #include "vm/approx.h"
+
+#include <limits>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -102,15 +106,14 @@ TEST_CASE("Map_Brushes")
     {
       auto& map = fixture.create();
 
-      auto* brushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {brushNode}}});
+      auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
       const size_t firstFaceIndex = 0u;
       const size_t secondFaceIndex = 1u;
       const size_t thirdFaceIndex = 2u;
 
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, firstFaceIndex}});
+      selectBrushFaces(map, {{*brushNode, firstFaceIndex}});
 
       setBrushFaceAttributes(
         map,
@@ -143,7 +146,7 @@ TEST_CASE("Map_Brushes")
       }
 
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, secondFaceIndex}});
+      selectBrushFaces(map, {{*brushNode, secondFaceIndex}});
 
       setBrushFaceAttributes(
         map,
@@ -176,7 +179,7 @@ TEST_CASE("Map_Brushes")
       }
 
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, thirdFaceIndex}});
+      selectBrushFaces(map, {{*brushNode, thirdFaceIndex}});
 
       setBrushFaceAttributes(map, copyAll(getFace(*brushNode, secondFaceIndex)));
 
@@ -191,7 +194,7 @@ TEST_CASE("Map_Brushes")
         getFace(*brushNode, thirdFaceIndex).surfaceAttributes().contents;
 
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, secondFaceIndex}});
+      selectBrushFaces(map, {{*brushNode, secondFaceIndex}});
 
       setBrushFaceAttributes(map, copyAll(getFace(*brushNode, firstFaceIndex)));
 
@@ -203,7 +206,7 @@ TEST_CASE("Map_Brushes")
         MatchesBrushFaceAttributes(getFace(*brushNode, firstFaceIndex)));
 
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, thirdFaceIndex}});
+      selectBrushFaces(map, {{*brushNode, thirdFaceIndex}});
       setBrushFaceAttributes(
         map, copyAllExceptContentFlags(getFace(*brushNode, firstFaceIndex)));
 
@@ -234,8 +237,8 @@ TEST_CASE("Map_Brushes")
     {
       auto& map = fixture.create();
 
-      auto* brushNode = createBrushNode(map, "original");
-      addNodes(map, {{&parentForNodes(map), {brushNode}}});
+      auto* brushNode =
+        addNode(map, parentForNodes(map), createBrushNode(map, "original"));
 
       for (const auto& face : brushNode->brush().faces())
       {
@@ -273,7 +276,7 @@ TEST_CASE("Map_Brushes")
       REQUIRE(map.editorContext().currentLayer() != nullptr);
 
       auto* lavabrush =
-        dynamic_cast<BrushNode*>(map.editorContext().currentLayer()->children().at(0));
+        dynamic_cast<BrushNode*>(map.editorContext().currentLayer()->children()[0]);
       REQUIRE(lavabrush);
       CHECK(getFace(*lavabrush, 0).surfaceAttributes().empty());
       CHECK(
@@ -281,7 +284,7 @@ TEST_CASE("Map_Brushes")
         == LavaFlag); // comes from the .wal texture
 
       auto* waterbrush =
-        dynamic_cast<BrushNode*>(map.editorContext().currentLayer()->children().at(1));
+        dynamic_cast<BrushNode*>(map.editorContext().currentLayer()->children()[1]);
       REQUIRE(waterbrush);
       CHECK(getFace(*waterbrush, 0).surfaceAttributes().empty());
       CHECK(
@@ -324,8 +327,7 @@ TEST_CASE("Map_Brushes")
     {
       auto& map = fixture.create(QuakeFixtureConfig);
 
-      auto* brushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {brushNode}}});
+      auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
       selectNodes(map, {brushNode});
       CHECK(getFace(*brushNode, 0).surfaceAttributes().empty());
@@ -346,14 +348,13 @@ TEST_CASE("Map_Brushes")
 
       auto& map = fixture.create(fixtureConfig);
 
-      auto* brushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {brushNode}}});
+      auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
       const size_t faceIndex = 0u;
       const auto initialX = getFace(*brushNode, faceIndex).uAxis();
       const auto initialY = getFace(*brushNode, faceIndex).vAxis();
 
-      selectBrushFaces(map, {{brushNode, faceIndex}});
+      selectBrushFaces(map, {{*brushNode, faceIndex}});
 
       // NOLINTNEXTLINE(misc-const-correctness)
       for (size_t i = 0; i < 5; ++i)
@@ -385,8 +386,7 @@ TEST_CASE("Map_Brushes")
 
       auto& map = fixture.create();
 
-      auto* brushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {brushNode}}});
+      auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
       selectNodes(map, {brushNode});
 
       auto* groupNode = groupSelectedNodes(map, "test");
@@ -406,12 +406,33 @@ TEST_CASE("Map_Brushes")
         // check that the brushes in both linked groups got a material
         for (auto* g : std::vector<GroupNode*>{groupNode, linkedGroupNode})
         {
-          auto* brush = dynamic_cast<BrushNode*>(g->children().at(0));
+          auto* brush = dynamic_cast<BrushNode*>(g->children()[0]);
           REQUIRE(brush != nullptr);
 
           CHECK(getFace(*brush, 0).materialName() == "abc");
         }
       }
+    }
+
+    SECTION("rejects an invalid value")
+    {
+      auto& map = fixture.create();
+
+      auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
+
+      const size_t faceIndex = 0u;
+      deselectAll(map);
+      selectBrushFaces(map, {{*brushNode, faceIndex}});
+
+      const auto originalFace = getFace(*brushNode, faceIndex);
+      const auto canUndoBefore = map.canUndoCommand();
+
+      const auto nan = std::numeric_limits<float>::quiet_NaN();
+      CHECK(!setBrushFaceAttributes(map, {.rotation = SetValue{nan}}));
+
+      CHECK_THAT(
+        getFace(*brushNode, faceIndex), MatchesBrushFaceAttributes(originalFace));
+      CHECK(map.canUndoCommand() == canUndoBefore);
     }
   }
 
@@ -419,8 +440,7 @@ TEST_CASE("Map_Brushes")
   {
     auto& map = fixture.create(QuakeFixtureConfig);
 
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
     const auto sourceFaceIndex = brushNode->brush().findFace(vm::vec3d{0, -1, 0});
     REQUIRE(sourceFaceIndex);
@@ -429,7 +449,7 @@ TEST_CASE("Map_Brushes")
     REQUIRE(targetFaceIndex);
 
     deselectAll(map);
-    selectBrushFaces(map, {{brushNode, *sourceFaceIndex}});
+    selectBrushFaces(map, {{*brushNode, *sourceFaceIndex}});
     REQUIRE(setBrushFaceAttributes(
       map,
       {
@@ -441,7 +461,7 @@ TEST_CASE("Map_Brushes")
       }));
 
     deselectAll(map);
-    selectBrushFaces(map, {{brushNode, *targetFaceIndex}});
+    selectBrushFaces(map, {{*brushNode, *targetFaceIndex}});
     REQUIRE(setBrushFaceAttributes(
       map,
       {
@@ -505,8 +525,7 @@ TEST_CASE("Map_Brushes")
   {
     auto& map = fixture.create(QuakeFixtureConfig);
 
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
     const auto faceIndex = brushNode->brush().findFace(vm::vec3d{0, 0, 1});
     REQUIRE(faceIndex);
@@ -515,7 +534,7 @@ TEST_CASE("Map_Brushes")
     REQUIRE(otherFaceIndex);
 
     deselectAll(map);
-    selectBrushFaces(map, {{brushNode, *faceIndex}});
+    selectBrushFaces(map, {{*brushNode, *faceIndex}});
 
     REQUIRE(setBrushFaceAttributes(
       map,
@@ -580,64 +599,89 @@ TEST_CASE("Map_Brushes")
   {
     auto& map = fixture.create(QuakeFixtureConfig);
 
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
-    const auto faceIndex = brushNode->brush().findFace(vm::vec3d{0, 0, 1});
-    REQUIRE(faceIndex);
-
-    const auto otherFaceIndex = brushNode->brush().findFace(vm::vec3d{1, 0, 0});
-    REQUIRE(otherFaceIndex);
-
-    deselectAll(map);
-    selectBrushFaces(map, {{brushNode, *faceIndex}});
-
-    REQUIRE(setBrushFaceAttributes(map, {.rotation = SetValue{10.0f}}));
-
-    const auto originalFace = getFace(*brushNode, *faceIndex);
-    const auto originalUAxis = getFace(*brushNode, *faceIndex).uAxis();
-    const auto originalVAxis = getFace(*brushNode, *faceIndex).vAxis();
-
-    const auto originalOtherFace = getFace(*brushNode, *otherFaceIndex);
-
-    auto expectedBrush = brushNode->brush();
-    expectedBrush.face(*faceIndex).rotateUv(15.0f);
-    const auto expectedFaceCopy = expectedBrush.face(*faceIndex);
-    const auto expectedUAxis = expectedBrush.face(*faceIndex).uAxis();
-    const auto expectedVAxis = expectedBrush.face(*faceIndex).vAxis();
-
-    REQUIRE(rotateUv(map, 15.0f));
-
-    const auto& rotatedFace = getFace(*brushNode, *faceIndex);
-    CHECK_THAT(rotatedFace, MatchesBrushFaceAttributes(expectedFaceCopy));
-    CHECK(rotatedFace.uAxis() == vm::approx{expectedUAxis});
-    CHECK(rotatedFace.vAxis() == vm::approx{expectedVAxis});
-
-    CHECK_THAT(
-      getFace(*brushNode, *otherFaceIndex),
-      MatchesBrushFaceAttributes(originalOtherFace));
-
-    SECTION("Undo and redo")
+    SECTION("accepts valid rotations")
     {
-      map.undoCommand();
+      const auto faceIndex = brushNode->brush().findFace(vm::vec3d{0, 0, 1});
+      REQUIRE(faceIndex);
 
-      const auto& undoneFace = getFace(*brushNode, *faceIndex);
-      CHECK_THAT(undoneFace, MatchesBrushFaceAttributes(originalFace));
-      CHECK(undoneFace.uAxis() == vm::approx{originalUAxis});
-      CHECK(undoneFace.vAxis() == vm::approx{originalVAxis});
+      const auto otherFaceIndex = brushNode->brush().findFace(vm::vec3d{1, 0, 0});
+      REQUIRE(otherFaceIndex);
+
+      deselectAll(map);
+      selectBrushFaces(map, {{*brushNode, *faceIndex}});
+
+      REQUIRE(setBrushFaceAttributes(map, {.rotation = SetValue{10.0f}}));
+
+      const auto originalFace = getFace(*brushNode, *faceIndex);
+      const auto originalUAxis = getFace(*brushNode, *faceIndex).uAxis();
+      const auto originalVAxis = getFace(*brushNode, *faceIndex).vAxis();
+
+      const auto originalOtherFace = getFace(*brushNode, *otherFaceIndex);
+
+      auto expectedBrush = brushNode->brush();
+      REQUIRE(expectedBrush.face(*faceIndex).rotateUv(15.0f).is_success());
+      const auto expectedFaceCopy = expectedBrush.face(*faceIndex);
+      const auto expectedUAxis = expectedBrush.face(*faceIndex).uAxis();
+      const auto expectedVAxis = expectedBrush.face(*faceIndex).vAxis();
+
+      REQUIRE(rotateUv(map, 15.0f));
+
+      const auto& rotatedFace = getFace(*brushNode, *faceIndex);
+      CHECK_THAT(rotatedFace, MatchesBrushFaceAttributes(expectedFaceCopy));
+      CHECK(rotatedFace.uAxis() == vm::approx{expectedUAxis});
+      CHECK(rotatedFace.vAxis() == vm::approx{expectedVAxis});
+
       CHECK_THAT(
         getFace(*brushNode, *otherFaceIndex),
         MatchesBrushFaceAttributes(originalOtherFace));
 
-      map.redoCommand();
+      SECTION("Undo and redo")
+      {
+        map.undoCommand();
 
-      const auto& redoneFace = getFace(*brushNode, *faceIndex);
-      CHECK_THAT(redoneFace, MatchesBrushFaceAttributes(expectedFaceCopy));
-      CHECK(redoneFace.uAxis() == vm::approx{expectedUAxis});
-      CHECK(redoneFace.vAxis() == vm::approx{expectedVAxis});
+        const auto& undoneFace = getFace(*brushNode, *faceIndex);
+        CHECK_THAT(undoneFace, MatchesBrushFaceAttributes(originalFace));
+        CHECK(undoneFace.uAxis() == vm::approx{originalUAxis});
+        CHECK(undoneFace.vAxis() == vm::approx{originalVAxis});
+        CHECK_THAT(
+          getFace(*brushNode, *otherFaceIndex),
+          MatchesBrushFaceAttributes(originalOtherFace));
+
+        map.redoCommand();
+
+        const auto& redoneFace = getFace(*brushNode, *faceIndex);
+        CHECK_THAT(redoneFace, MatchesBrushFaceAttributes(expectedFaceCopy));
+        CHECK(redoneFace.uAxis() == vm::approx{expectedUAxis});
+        CHECK(redoneFace.vAxis() == vm::approx{expectedVAxis});
+        CHECK_THAT(
+          getFace(*brushNode, *otherFaceIndex),
+          MatchesBrushFaceAttributes(originalOtherFace));
+      }
+    }
+
+    SECTION("rejects an invalid rotations")
+    {
+      const auto faceIndex = brushNode->brush().findFace(vm::vec3d{0, 0, 1});
+      REQUIRE(faceIndex);
+
+      deselectAll(map);
+      selectBrushFaces(map, {{*brushNode, *faceIndex}});
+
+      const auto max = std::numeric_limits<float>::max();
+      REQUIRE(setBrushFaceAttributes(map, {.rotation = SetValue{max}}));
+
+      const auto originalFace = getFace(*brushNode, *faceIndex);
+      const auto canUndoBefore = map.canUndoCommand();
+
+      // rotating the already-huge rotation by another huge angle overflows it to
+      // infinity -- this is the original crash this branch set out to fix
+      CHECK(!rotateUv(map, max));
+
       CHECK_THAT(
-        getFace(*brushNode, *otherFaceIndex),
-        MatchesBrushFaceAttributes(originalOtherFace));
+        getFace(*brushNode, *faceIndex), MatchesBrushFaceAttributes(originalFace));
+      CHECK(map.canUndoCommand() == canUndoBefore);
     }
   }
 
@@ -645,8 +689,7 @@ TEST_CASE("Map_Brushes")
   {
     auto& map = fixture.create(QuakeFixtureConfig);
 
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
     const auto faceIndex = brushNode->brush().findFace(vm::vec3d{0, 0, 1});
     REQUIRE(faceIndex);
@@ -655,7 +698,7 @@ TEST_CASE("Map_Brushes")
     REQUIRE(otherFaceIndex);
 
     deselectAll(map);
-    selectBrushFaces(map, {{brushNode, *faceIndex}});
+    selectBrushFaces(map, {{*brushNode, *faceIndex}});
 
     const auto factors = vm::vec2f{0.25f, -0.5f};
 
@@ -710,8 +753,7 @@ TEST_CASE("Map_Brushes")
   {
     auto& map = fixture.create(QuakeFixtureConfig);
 
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
     const auto faceIndex = brushNode->brush().findFace(vm::vec3d{0, 0, 1});
     REQUIRE(faceIndex);
@@ -720,7 +762,7 @@ TEST_CASE("Map_Brushes")
     REQUIRE(otherFaceIndex);
 
     deselectAll(map);
-    selectBrushFaces(map, {{brushNode, *faceIndex}});
+    selectBrushFaces(map, {{*brushNode, *faceIndex}});
 
     REQUIRE(setBrushFaceAttributes(
       map,
@@ -785,8 +827,7 @@ TEST_CASE("Map_Brushes")
   {
     auto& map = fixture.create(QuakeFixtureConfig);
 
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
     const auto faceIndex = brushNode->brush().findFace(vm::vec3d{0, -1, 0});
     REQUIRE(faceIndex);
@@ -795,7 +836,7 @@ TEST_CASE("Map_Brushes")
     REQUIRE(otherFaceIndex);
 
     deselectAll(map);
-    selectBrushFaces(map, {{brushNode, *faceIndex}});
+    selectBrushFaces(map, {{*brushNode, *faceIndex}});
 
     REQUIRE(setBrushFaceAttributes(map, {.rotation = SetValue{0.0f}}));
 
@@ -808,7 +849,8 @@ TEST_CASE("Map_Brushes")
     auto expectedBrush = brushNode->brush();
     evaluate(
       align(expectedBrush.face(*faceIndex), UvPolicy::next),
-      expectedBrush.face(*faceIndex));
+      expectedBrush.face(*faceIndex))
+      | kdl::ignore();
     const auto expectedFaceCopy = expectedBrush.face(*faceIndex);
     const auto expectedUAxis = expectedBrush.face(*faceIndex).uAxis();
     const auto expectedVAxis = expectedBrush.face(*faceIndex).vAxis();
@@ -853,8 +895,7 @@ TEST_CASE("Map_Brushes")
   {
     auto& map = fixture.create(QuakeFixtureConfig);
 
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
     const auto faceIndex = brushNode->brush().findFace(vm::vec3d{0, -1, 0});
     REQUIRE(faceIndex);
@@ -863,7 +904,7 @@ TEST_CASE("Map_Brushes")
     REQUIRE(otherFaceIndex);
 
     deselectAll(map);
-    selectBrushFaces(map, {{brushNode, *faceIndex}});
+    selectBrushFaces(map, {{*brushNode, *faceIndex}});
 
     REQUIRE(setBrushFaceAttributes(
       map,
@@ -881,7 +922,8 @@ TEST_CASE("Map_Brushes")
     auto expectedBrush = brushNode->brush();
     evaluate(
       justify(expectedBrush.face(*faceIndex), UvAxis::u, UvSign::plus, UvPolicy::best),
-      expectedBrush.face(*faceIndex));
+      expectedBrush.face(*faceIndex))
+      | kdl::ignore();
     const auto expectedFaceCopy = expectedBrush.face(*faceIndex);
     const auto expectedUAxis = expectedBrush.face(*faceIndex).uAxis();
     const auto expectedVAxis = expectedBrush.face(*faceIndex).vAxis();
@@ -926,8 +968,7 @@ TEST_CASE("Map_Brushes")
   {
     auto& map = fixture.create(QuakeFixtureConfig);
 
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
     const auto faceIndex = brushNode->brush().findFace(vm::vec3d{0, -1, 0});
     REQUIRE(faceIndex);
@@ -936,7 +977,7 @@ TEST_CASE("Map_Brushes")
     REQUIRE(otherFaceIndex);
 
     deselectAll(map);
-    selectBrushFaces(map, {{brushNode, *faceIndex}});
+    selectBrushFaces(map, {{*brushNode, *faceIndex}});
 
     REQUIRE(setBrushFaceAttributes(
       map,
@@ -962,7 +1003,8 @@ TEST_CASE("Map_Brushes")
       * invariantVertex};
 
     evaluate(
-      fit(expectedFace, UvAxis::u, UvPolicy::next, UvFitMode::fitToFace), expectedFace);
+      fit(expectedFace, UvAxis::u, UvPolicy::next, UvFitMode::fitToFace), expectedFace)
+      | kdl::ignore();
 
     const auto newUvCoords = vm::vec2f{
       expectedFace.toUvCoordSystemMatrix(
@@ -975,7 +1017,8 @@ TEST_CASE("Map_Brushes")
         .xOffset = AddValue{delta.x()},
         .yOffset = AddValue{delta.y()},
       },
-      expectedFace);
+      expectedFace)
+      | kdl::ignore();
 
     const auto expectedUAxis = expectedFace.uAxis();
     const auto expectedVAxis = expectedFace.vAxis();
@@ -1020,8 +1063,7 @@ TEST_CASE("Map_Brushes")
   {
     auto& map = fixture.create(QuakeFixtureConfig);
 
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
     const auto iFront = *brushNode->brush().findFace(vm::vec3d{0, -1, 0});
     REQUIRE(iFront);
@@ -1036,7 +1078,7 @@ TEST_CASE("Map_Brushes")
     {
       // front face is not aligned (rotation == 15)
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, iFront}});
+      selectBrushFaces(map, {{*brushNode, iFront}});
       REQUIRE(setBrushFaceAttributes(
         map,
         {
@@ -1049,7 +1091,7 @@ TEST_CASE("Map_Brushes")
 
       // right face is aligned (rotation == 0)
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, iRight}});
+      selectBrushFaces(map, {{*brushNode, iRight}});
       REQUIRE(setBrushFaceAttributes(
         map,
         {
@@ -1067,7 +1109,7 @@ TEST_CASE("Map_Brushes")
       const auto originalTopFace = getFace(*brushNode, iTop);
 
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, iFront}, {brushNode, iRight}});
+      selectBrushFaces(map, {{*brushNode, iFront}, {*brushNode, iRight}});
       autoFitUv(map);
 
       // front face is now aligned
@@ -1086,7 +1128,7 @@ TEST_CASE("Map_Brushes")
       "Does not realign when selected faces are aligned but not all fitted and justified")
     {
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, iFront}});
+      selectBrushFaces(map, {{*brushNode, iFront}});
       REQUIRE(setBrushFaceAttributes(
         map,
         {
@@ -1098,7 +1140,7 @@ TEST_CASE("Map_Brushes")
         }));
 
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, iRight}});
+      selectBrushFaces(map, {{*brushNode, iRight}});
       REQUIRE(setBrushFaceAttributes(
         map,
         {
@@ -1110,7 +1152,7 @@ TEST_CASE("Map_Brushes")
         }));
 
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, iFront}, {brushNode, iRight}});
+      selectBrushFaces(map, {{*brushNode, iFront}, {*brushNode, iRight}});
 
       REQUIRE(isAligned(getFace(*brushNode, iFront)));
       REQUIRE(!isJustified(getFace(*brushNode, iFront), UvAxis::u, UvSign::plus));
@@ -1150,7 +1192,7 @@ TEST_CASE("Map_Brushes")
     SECTION("Undo and Redo")
     {
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, iFront}});
+      selectBrushFaces(map, {{*brushNode, iFront}});
       REQUIRE(setBrushFaceAttributes(
         map,
         {
@@ -1162,7 +1204,7 @@ TEST_CASE("Map_Brushes")
         }));
 
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, iRight}});
+      selectBrushFaces(map, {{*brushNode, iRight}});
       REQUIRE(setBrushFaceAttributes(
         map,
         {
@@ -1177,7 +1219,7 @@ TEST_CASE("Map_Brushes")
       const auto originalRightFace = getFace(*brushNode, iRight);
 
       deselectAll(map);
-      selectBrushFaces(map, {{brushNode, iFront}, {brushNode, iRight}});
+      selectBrushFaces(map, {{*brushNode, iFront}, {*brushNode, iRight}});
       autoFitUv(map);
 
       const auto modifiedFrontFace = getFace(*brushNode, iFront);

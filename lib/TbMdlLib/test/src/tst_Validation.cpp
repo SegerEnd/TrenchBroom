@@ -18,6 +18,7 @@
  along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "mdl/AssetManager.h"
 #include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
 #include "mdl/EmptyPropertyKeyValidator.h"
@@ -33,8 +34,11 @@
 #include "mdl/Map.h"
 #include "mdl/MapFixture.h"
 #include "mdl/Map_Entities.h"
+#include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/PatchNode.h"
+#include "mdl/PointEntityWithBrushesValidator.h"
+#include "mdl/TestFactory.h"
 #include "mdl/TestUtils.h"
 #include "mdl/WorldNode.h"
 #include "mdl/WorldNodePathSeparatorValidator.h"
@@ -92,7 +96,7 @@ TEST_CASE("Validation")
   auto fixture = MapFixture{};
   auto& map = fixture.create({.mapFormat = MapFormat::Valve});
 
-  map.entityDefinitionManager().setDefinitions({
+  map.assetManager().entityDefinitionManager().setDefinitions({
     {"point_entity",
      Color{},
      "this is a point entity",
@@ -100,7 +104,8 @@ TEST_CASE("Validation")
      PointEntityDefinition{vm::bbox3d{16.0}, {}, {}}},
   });
 
-  const auto& pointEntityDefinition = map.entityDefinitionManager().definitions().front();
+  const auto& pointEntityDefinition =
+    map.assetManager().entityDefinitionManager().definitions().front();
 
   SECTION("EmptyPropertyKeyValidator")
   {
@@ -154,6 +159,49 @@ TEST_CASE("Validation")
 
     // The fix should have deleted the property
     CHECK(!entityNode->entity().hasProperty(""));
+  }
+
+  SECTION("PointEntityWithBrushesValidator")
+  {
+    auto entityNode1Ptr = std::make_unique<EntityNode>(
+      Entity{{{EntityPropertyKeys::Classname, pointEntityDefinition.name}}});
+    auto* entityNode1 = entityNode1Ptr.get();
+    auto* brushNode1 = &entityNode1->addChild(createBrushNode(map));
+
+    auto entityNode2Ptr = std::make_unique<EntityNode>(
+      Entity{{{EntityPropertyKeys::Classname, pointEntityDefinition.name}}});
+    auto* entityNode2 = entityNode2Ptr.get();
+    auto* brushNode2 = &entityNode2->addChild(createBrushNode(map));
+
+    addNodes(
+      map,
+      parentForNodes(map),
+      kdl::vec_from<std::unique_ptr<Node>>(
+        std::move(entityNode1Ptr), std::move(entityNode2Ptr)));
+
+    auto pointEntityWithBrushesValidator =
+      std::make_unique<PointEntityWithBrushesValidator>();
+    auto validators =
+      std::vector<const Validator*>{pointEntityWithBrushesValidator.get()};
+
+    const auto issues = collectIssues(map.worldNode(), validators);
+    REQUIRE(issues.size() == 2);
+
+    auto fixes = map.worldNode().quickFixes(pointEntityWithBrushesValidator->type());
+    REQUIRE(fixes.size() == 1);
+
+    const auto* quickFix = fixes.at(0);
+    quickFix->apply(map, issues);
+
+    CHECK(entityNode1->parent() == &parentForNodes(map));
+    CHECK(entityNode2->parent() == &parentForNodes(map));
+    CHECK(brushNode1->parent() == &parentForNodes(map));
+    CHECK(brushNode2->parent() == &parentForNodes(map));
+    CHECK_THAT(
+      map.selection().nodes,
+      UnorderedRangeEquals(
+        std::vector<Node*>{entityNode1, brushNode1, entityNode2, brushNode2}));
+    CHECK(collectIssues(map.worldNode(), validators).empty());
   }
 
   SECTION("WorldNodePathSeparatorValidator")

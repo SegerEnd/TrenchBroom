@@ -42,17 +42,21 @@
 #include "mdl/SetLinkIdsCommand.h"
 #include "mdl/SwapNodeContentsCommand.h"
 #include "mdl/Tag.h"
+#include "mdl/TagManager.h"
 #include "mdl/Transaction.h"
 #include "mdl/VisualEffect.h"
 #include "mdl/WorldNode.h"
 
 #include "kd/contracts.h"
+#include "kd/flat_map.h"
 #include "kd/overload.h"
 #include "kd/ranges/concat_view.h"
+#include "kd/ranges/raw_pointers_view.h"
 #include "kd/ranges/to.h"
 #include "kd/string_format.h"
 
 #include <algorithm>
+#include <memory>
 #include <ranges>
 
 namespace tb::mdl
@@ -90,7 +94,7 @@ std::vector<GroupNode*> collectGroupsOrContainers(const std::vector<Node*>& node
 }
 
 void copyAndSetLinkIds(
-  const std::map<Node*, std::vector<Node*>>& nodesToAdd,
+  const kdl::flat_map<Node*, std::vector<std::unique_ptr<Node>>>& nodesToAdd,
   WorldNode& worldNode,
   Logger& logger)
 {
@@ -118,7 +122,8 @@ bool shouldCloneParentWhenCloningNode(const Node* node)
     [](const PatchNode&) { return false; }));
 }
 
-void resetLinkIdsOfNonGroupedNodes(const std::map<Node*, std::vector<Node*>>& nodes)
+void resetLinkIdsOfNonGroupedNodes(
+  const kdl::flat_map<Node*, std::vector<std::unique_ptr<Node>>>& nodes)
 {
   for (const auto& [parent, children] : nodes)
   {
@@ -137,7 +142,7 @@ void resetLinkIdsOfNonGroupedNodes(const std::map<Node*, std::vector<Node*>>& no
   }
 }
 
-bool checkReparenting(const std::map<Node*, std::vector<Node*>>& nodesToAdd)
+bool checkReparenting(const kdl::flat_map<Node*, std::vector<Node*>>& nodesToAdd)
 {
   for (const auto& [newParent, children] : nodesToAdd)
   {
@@ -150,7 +155,7 @@ bool checkReparenting(const std::map<Node*, std::vector<Node*>>& nodesToAdd)
 }
 
 auto setLinkIdsForReparentingNodes(
-  const std::map<Node*, std::vector<Node*>>& nodesToReparent)
+  const kdl::flat_map<Node*, std::vector<Node*>>& nodesToReparent)
 {
   auto result = std::vector<std::tuple<Node*, std::string>>{};
   for (const auto& [newParent_, nodes] : nodesToReparent)
@@ -213,7 +218,8 @@ std::vector<Node*> removeImplicitelyRemovedNodes(std::vector<Node*> nodes)
   return result;
 }
 
-void closeRemovedGroups(Map& map, const std::map<Node*, std::vector<Node*>>& toRemove)
+void closeRemovedGroups(
+  Map& map, const kdl::flat_map<Node*, std::vector<Node*>>& toRemove)
 {
   const auto& editorContext = map.editorContext();
   for (const auto& [parent, nodes] : toRemove)
@@ -230,9 +236,9 @@ void closeRemovedGroups(Map& map, const std::map<Node*, std::vector<Node*>>& toR
   }
 }
 
-auto collectRemovableParents(const std::map<Node*, std::vector<Node*>>& nodes)
+auto collectRemovableParents(const kdl::flat_map<Node*, std::vector<Node*>>& nodes)
 {
-  auto result = std::map<Node*, std::vector<Node*>>{};
+  auto result = kdl::flat_map<Node*, std::vector<Node*>>{};
   for (const auto& [node, children] : nodes)
   {
     if (node->removeIfEmpty() && !node->hasChildren())
@@ -291,37 +297,37 @@ Node& parentForNodes(const Map& map, const std::vector<Node*>& nodes)
     return *currentLayer;
   }
 
-  if (auto* parentGroup = findContainingGroup(nodes.at(0)))
+  if (auto* parentGroup = findContainingGroup(*nodes.at(0)))
   {
     return *parentGroup;
   }
 
-  auto* parentLayer = findContainingLayer(nodes.at(0));
+  auto* parentLayer = findContainingLayer(*nodes.at(0));
   contract_post(parentLayer != nullptr);
 
   return *parentLayer;
 }
 
-std::vector<Node*> addNodes(Map& map, const std::map<Node*, std::vector<Node*>>& nodes)
+std::vector<Node*> addNodes(
+  Map& map, kdl::flat_map<Node*, std::vector<std::unique_ptr<Node>>> nodes)
 {
-  contract_assert(std::ranges::all_of(nodes, [&](const auto& parentAndChildren) {
-    const auto& [parent, children] = parentAndChildren;
+  contract_assert(std::ranges::all_of(nodes.keys(), [&](const auto* parent) {
     return parent == &map.worldNode() || parent->isDescendantOf(map.worldNode());
   }));
 
+  const auto parents = nodes.keys();
+  const auto addedNodes = nodes.values() | std::views::join | kdl::views::raw_pointers
+                          | kdl::ranges::to<std::vector>();
+
   auto transaction = Transaction{map, "Add Objects"};
-  if (!map.executeAndStore(AddRemoveNodesCommand::add(nodes)))
+  if (!map.executeAndStore(AddRemoveNodesCommand::add(std::move(nodes))))
   {
     transaction.cancel();
     return {};
   }
 
-  setHasPendingChanges(
-    collectGroupsOrContainers(nodes | std::views::keys | kdl::ranges::to<std::vector>()),
-    true);
+  setHasPendingChanges(collectGroupsOrContainers(parents), true);
 
-  const auto addedNodes =
-    nodes | std::views::values | std::views::join | kdl::ranges::to<std::vector>();
   ensureNodesVisible(map, addedNodes);
   ensureNodesUnlocked(map, addedNodes);
   if (!transaction.commit())
@@ -332,16 +338,33 @@ std::vector<Node*> addNodes(Map& map, const std::map<Node*, std::vector<Node*>>&
   return addedNodes;
 }
 
+std::vector<Node*> addNodes(
+  Map& map, Node& parent, std::vector<std::unique_ptr<Node>> nodes)
+{
+  auto nodesToAdd = kdl::flat_map<Node*, std::vector<std::unique_ptr<Node>>>{};
+  nodesToAdd[&parent] = std::move(nodes);
+  return addNodes(map, std::move(nodesToAdd));
+}
+
+Node* addNode(Map& map, Node& parent, std::unique_ptr<Node> node)
+{
+  auto* result = node.get();
+  auto nodes = std::vector<std::unique_ptr<Node>>{};
+  nodes.push_back(std::move(node));
+  return !addNodes(map, parent, std::move(nodes)).empty() ? result : nullptr;
+}
+
 void duplicateSelectedNodes(Map& map)
 {
-  auto nodesToAdd = std::map<Node*, std::vector<Node*>>{};
+  auto nodesToAdd = kdl::flat_map<Node*, std::vector<std::unique_ptr<Node>>>{};
   auto nodesToSelect = std::vector<Node*>{};
   auto newParentMap = std::map<Node*, Node*>{};
 
   for (auto* original : map.selection().nodes)
   {
     auto& suggestedParent = parentForNodes(map, {original});
-    auto* clone = original->cloneRecursively(map.worldBounds());
+    auto clonePtr = original->cloneRecursively(map.worldBounds());
+    auto* clone = clonePtr.get();
 
     if (shouldCloneParentWhenCloningNode(original))
     {
@@ -357,17 +380,18 @@ void duplicateSelectedNodes(Map& map)
       else
       {
         // parent was not cloned yet
-        newParent = originalParent->clone(map.worldBounds());
+        newParent = nodesToAdd[&suggestedParent]
+                      .emplace_back(originalParent->clone(map.worldBounds()))
+                      .get();
         newParentMap.emplace(originalParent, newParent);
-        nodesToAdd[&suggestedParent].push_back(newParent);
       }
 
       // hierarchy will look like (parent -> child): suggestedParent -> newParent -> clone
-      newParent->addChild(clone);
+      newParent->addChild(std::move(clonePtr));
     }
     else
     {
-      nodesToAdd[&suggestedParent].push_back(clone);
+      nodesToAdd[&suggestedParent].push_back(std::move(clonePtr));
     }
 
     nodesToSelect.push_back(clone);
@@ -380,7 +404,7 @@ void duplicateSelectedNodes(Map& map)
     auto transaction = Transaction{map, "Duplicate Objects"};
     deselectAll(map);
 
-    if (addNodes(map, nodesToAdd).empty())
+    if (addNodes(map, std::move(nodesToAdd)).empty())
     {
       transaction.cancel();
       return;
@@ -398,7 +422,7 @@ void duplicateSelectedNodes(Map& map)
   map.pushRepeatableCommand([&]() { duplicateSelectedNodes(map); });
 }
 
-bool reparentNodes(Map& map, const std::map<Node*, std::vector<Node*>>& nodesToAdd)
+bool reparentNodes(Map& map, const kdl::flat_map<Node*, std::vector<Node*>>& nodesToAdd)
 {
   if (!checkReparenting(nodesToAdd))
   {
@@ -424,9 +448,9 @@ bool reparentNodes(Map& map, const std::map<Node*, std::vector<Node*>>& nodesToA
   //   them visible
   // - creating brushes in a hidden layer, then moving them to a hidden layer, should
   //   downgrade them to inherited and hide them
-  for (auto& [newParent, nodes] : nodesToAdd)
+  for (const auto& [newParent, nodes] : nodesToAdd)
   {
-    auto* newParentLayer = mdl::findContainingLayer(newParent);
+    auto* newParentLayer = mdl::findContainingLayer(*newParent);
 
     const auto nodesToDowngrade = mdl::collectNodesAndDescendants(
       nodes,
@@ -453,8 +477,7 @@ bool reparentNodes(Map& map, const std::map<Node*, std::vector<Node*>>& nodesToA
   {
     setHasPendingChanges(
       collectContainingGroups(
-        removableNodes | std::views::values | std::views::join
-        | kdl::ranges::to<std::vector>()),
+        removableNodes.values() | std::views::join | kdl::ranges::to<std::vector>()),
       true);
 
     closeRemovedGroups(map, removableNodes);
@@ -488,7 +511,7 @@ bool makeStructural(
   }
 
   const auto toReparent = geometryNodes | std::views::filter([&](const Node* node) {
-                            return findContainingEntity(node) != &map.worldNode();
+                            return findContainingEntity(*node) != &map.worldNode();
                           })
                           | kdl::ranges::to<std::vector>();
 
@@ -526,7 +549,7 @@ bool makeStructural(
   };
 
   auto anyTagDisabled = false;
-  for (const auto& tag : map.smartTags())
+  for (const auto& tag : map.tagManager().smartTags())
   {
     if (std::ranges::any_of(
           geometryNodes, [&](const Node* node) { return hasTag(node, tag); }))
@@ -581,8 +604,7 @@ void removeNodes(Map& map, const std::vector<Node*>& nodes)
   while (!removableNodes.empty())
   {
     setHasPendingChanges(
-      collectGroupsOrContainers(
-        removableNodes | std::views::keys | kdl::ranges::to<std::vector>()),
+      collectGroupsOrContainers(removableNodes.keys() | kdl::ranges::to<std::vector>()),
       true);
 
     closeRemovedGroups(map, removableNodes);

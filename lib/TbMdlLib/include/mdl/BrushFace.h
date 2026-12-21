@@ -222,19 +222,17 @@ public:
   bool setMaterialName(std::string materialName);
 
   UvAttributes uvAttributes() const;
-  void setUvAttributes(const UvAttributes& uvAttributes);
+  Result<void> setUvAttributes(const UvAttributes& uvAttributes);
 
   const SurfaceAttributes& surfaceAttributes() const;
   void setSurfaceAttributes(const SurfaceAttributes& surfaceAttributes);
 
   /**
-   * Copies the material name and the UV and surface attributes from the given face.
-   * Unlike setUvAttributes, this does not update the rotation of the UV coordinate
-   * system.
-   *
-   * @return true if any attribute changed
+   * Copies the material name and the UV and surface attributes from the given face. The
+   * UV attributes are applied as by setUvAttributes, so the UV axes are rotated to
+   * match the copied rotation.
    */
-  bool copyAttributes(const BrushFace& other);
+  Result<void> copyAttributes(const BrushFace& other);
 
   int resolvedSurfaceContents() const;
   int resolvedSurfaceFlags() const;
@@ -255,11 +253,11 @@ public:
   void resetUvAxes();
   void resetUvAxesToParaxial();
 
-  void convertToParaxial();
-  void convertToParallel();
+  Result<void> convertToParaxial();
+  Result<void> convertToParallel();
 
   void translateUv(const vm::vec3d& up, const vm::vec3d& right, const vm::vec2f& offset);
-  void rotateUv(float angle);
+  Result<void> rotateUv(float angle);
   void shearUv(const vm::vec2f& factors);
   void flipUv(
     const vm::vec3d& cameraUp,

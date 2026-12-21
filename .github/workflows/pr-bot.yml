@@ -1,0 +1,342 @@
+name: PR Bot
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  autosquash:
+    if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '@bot autosquash') }}
+    runs-on: ubuntu-latest
+    env:
+      AUTOSQUASH_PUSH_TOKEN: ${{ secrets.AUTOSQUASH_PUSH_TOKEN }}
+
+    steps:
+      - name: Parse command and validate caller
+        id: command
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const body = context.payload.comment.body.trim();
+            const match = body.match(/^@bot\s+autosquash(?:\s+(dry-run))?$/);
+            if (!match) {
+              core.setFailed("Invalid command. Use '@bot autosquash' or '@bot autosquash dry-run'.");
+              return;
+            }
+
+            const allowedAssociations = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+            const association = context.payload.comment.author_association;
+            if (!allowedAssociations.has(association)) {
+              core.setFailed(`User is not allowed to run this command (author_association=${association}).`);
+              return;
+            }
+
+            core.setOutput("dry_run", match[1] === "dry-run" ? "true" : "false");
+
+            await github.rest.reactions.createForIssueComment({
+              ...context.repo,
+              comment_id: context.payload.comment.id,
+              content: "+1",
+            });
+
+      - name: Get PR metadata
+        id: pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pull_number = context.payload.issue.number;
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+
+            const baseRef = pr.base.ref;
+            const headRef = pr.head.ref;
+            const headRepo = pr.head.repo.full_name;
+            const baseRepo = `${owner}/${repo}`;
+            const isFork = headRepo !== baseRepo;
+
+            core.setOutput("base_ref", baseRef);
+            core.setOutput("head_ref", headRef);
+            core.setOutput("head_repo", headRepo);
+            core.setOutput("base_repo", baseRepo);
+            core.setOutput("is_fork", isFork ? "true" : "false");
+
+      - name: Validate token for fork PRs
+        if: ${{ steps.pr.outputs.is_fork == 'true' }}
+        run: |
+          if [ -n "${AUTOSQUASH_PUSH_TOKEN:-}" ]; then
+            exit 0
+          fi
+          echo "Fork PR detected (${{ steps.pr.outputs.head_repo }})."
+          echo "Configure AUTOSQUASH_PUSH_TOKEN with push access to the fork branch to enable autosquash on fork PRs."
+          exit 1
+
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.pr.outputs.head_repo }}
+          ref: ${{ steps.pr.outputs.head_ref }}
+          fetch-depth: 0
+          token: ${{ env.AUTOSQUASH_PUSH_TOKEN != '' && env.AUTOSQUASH_PUSH_TOKEN || github.token }}
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Run autosquash
+        run: |
+          set -euo pipefail
+          git fetch origin "${{ steps.pr.outputs.base_ref }}"
+          export GIT_SEQUENCE_EDITOR=:
+          MERGE_BASE=$(git merge-base HEAD "origin/${{ steps.pr.outputs.base_ref }}")
+          git rebase -i --autosquash "$MERGE_BASE"
+
+      - name: Push rewritten history
+        if: ${{ steps.command.outputs.dry_run != 'true' }}
+        run: |
+          set -euo pipefail
+          git push --force-with-lease origin "HEAD:${{ steps.pr.outputs.head_ref }}"
+
+      - name: Comment result
+        if: ${{ always() }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const dryRun = `${{ steps.command.outputs.dry_run }}` === "true";
+            const status = `${{ job.status }}`;
+            const mode = dryRun ? "dry-run" : "apply";
+
+            let body;
+            if (status === "success") {
+              body = dryRun
+                ? "Autosquash dry-run succeeded. Rebase with --autosquash completed without conflicts; no push was performed."
+                : "Autosquash succeeded. Fixup/squash commits were autosquashed and the branch was force-pushed.";
+            } else {
+              body = `Autosquash (${mode}) failed. Check the workflow logs for details.`;
+            }
+
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: context.payload.issue.number,
+              body,
+            });
+
+  rebase-master:
+    if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '@bot rebase') }}
+    runs-on: ubuntu-latest
+    env:
+      AUTOSQUASH_PUSH_TOKEN: ${{ secrets.AUTOSQUASH_PUSH_TOKEN }}
+
+    steps:
+      - name: Parse command and validate caller
+        id: command
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const body = context.payload.comment.body.trim();
+            const match = body.match(/^@bot\s+rebase(?:\s+(dry-run))?$/);
+            if (!match) {
+              core.setFailed("Invalid command. Use '@bot rebase' or '@bot rebase dry-run'.");
+              return;
+            }
+
+            const allowedAssociations = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+            const association = context.payload.comment.author_association;
+            if (!allowedAssociations.has(association)) {
+              core.setFailed(`User is not allowed to run this command (author_association=${association}).`);
+              return;
+            }
+
+            core.setOutput("dry_run", match[1] === "dry-run" ? "true" : "false");
+
+            await github.rest.reactions.createForIssueComment({
+              ...context.repo,
+              comment_id: context.payload.comment.id,
+              content: "+1",
+            });
+
+      - name: Get PR metadata
+        id: pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pull_number = context.payload.issue.number;
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+
+            const headRef = pr.head.ref;
+            const headRepo = pr.head.repo.full_name;
+            const baseRepo = `${owner}/${repo}`;
+            const isFork = headRepo !== baseRepo;
+
+            core.setOutput("head_ref", headRef);
+            core.setOutput("head_repo", headRepo);
+            core.setOutput("base_repo", baseRepo);
+            core.setOutput("is_fork", isFork ? "true" : "false");
+
+      - name: Validate token for fork PRs
+        if: ${{ steps.pr.outputs.is_fork == 'true' }}
+        run: |
+          if [ -n "${AUTOSQUASH_PUSH_TOKEN:-}" ]; then
+            exit 0
+          fi
+          echo "Fork PR detected (${{ steps.pr.outputs.head_repo }})."
+          echo "Configure AUTOSQUASH_PUSH_TOKEN with push access to the fork branch to enable rebasing fork PRs."
+          exit 1
+
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.pr.outputs.head_repo }}
+          ref: ${{ steps.pr.outputs.head_ref }}
+          fetch-depth: 0
+          token: ${{ env.AUTOSQUASH_PUSH_TOKEN != '' && env.AUTOSQUASH_PUSH_TOKEN || github.token }}
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Rebase onto master
+        run: |
+          set -euo pipefail
+          git fetch origin master
+          git rebase origin/master
+
+      - name: Push rebased history
+        if: ${{ steps.command.outputs.dry_run != 'true' }}
+        run: |
+          set -euo pipefail
+          git push --force-with-lease origin "HEAD:${{ steps.pr.outputs.head_ref }}"
+
+      - name: Comment result
+        if: ${{ always() }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const dryRun = `${{ steps.command.outputs.dry_run }}` === "true";
+            const status = `${{ job.status }}`;
+            const mode = dryRun ? "dry-run" : "apply";
+
+            let body;
+            if (status === "success") {
+              body = dryRun
+                ? "Rebase dry-run succeeded. Rebase onto origin/master completed without conflicts; no push was performed."
+                : "Rebase succeeded. The PR branch was rebased onto origin/master and force-pushed.";
+            } else {
+              body = `Rebase (${mode}) failed. Check the workflow logs for details.`;
+            }
+
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: context.payload.issue.number,
+              body,
+            });
+
+  runci:
+    if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '@bot runci') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      pull-requests: write
+      issues: write
+
+    steps:
+      - name: Parse command and validate caller
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const body = context.payload.comment.body.trim();
+            if (!/^@bot\s+runci$/.test(body)) {
+              core.setFailed("Invalid command. Use '@bot runci'.");
+              return;
+            }
+
+            const allowedAssociations = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+            const association = context.payload.comment.author_association;
+            if (!allowedAssociations.has(association)) {
+              core.setFailed(`User is not allowed to run this command (author_association=${association}).`);
+              return;
+            }
+
+            await github.rest.reactions.createForIssueComment({
+              ...context.repo,
+              comment_id: context.payload.comment.id,
+              content: "+1",
+            });
+
+      # Re-run the PR's own CI run instead of calling the CI workflows from here: this workflow
+      # runs on master with access to the signing secrets, and its checks don't count for the PR.
+      - name: Re-run CI
+        id: rerun
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const pull_number = context.payload.issue.number;
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+
+            const fail = (reason) => {
+              core.setOutput("reason", reason);
+              core.setFailed(reason);
+            };
+
+            const findRun = async () => {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                owner,
+                repo,
+                workflow_id: "ci.yml",
+                event: "pull_request",
+                head_sha: pr.head.sha,
+                per_page: 1,
+              });
+              return data.workflow_runs[0];
+            };
+
+            // The first attempt may not have finished yet if the PR was only just pushed.
+            const isPending = (run) => !run || (run.run_attempt === 1 && run.status !== "completed");
+            let run = await findRun();
+            for (let i = 0; i < 12 && isPending(run); ++i) {
+              await new Promise((resolve) => setTimeout(resolve, 10000));
+              run = await findRun();
+            }
+
+            if (!run) {
+              fail(`There is no CI run for ${pr.head.sha}. Does the PR have merge conflicts?`);
+              return;
+            }
+            if (run.status !== "completed") {
+              fail(`CI is already running for ${pr.head.sha}: ${run.html_url}`);
+              return;
+            }
+            if (run.conclusion === "action_required") {
+              fail(`The workflows of this PR need approval first. Approving them also starts CI: ${run.html_url}`);
+              return;
+            }
+
+            // pr-build-feedback.yml finds this comment by the run URL and adds the build results to it.
+            await github.rest.issues.updateComment({
+              owner,
+              repo,
+              comment_id: context.payload.comment.id,
+              body: `@bot runci\n\nCI run for ${pr.head.sha}: ${run.html_url}`,
+            });
+
+            await github.rest.actions.reRunWorkflow({ owner, repo, run_id: run.id });
+
+      - name: Comment failure
+        if: ${{ failure() }}
+        uses: actions/github-script@v7
+        env:
+          REASON: ${{ steps.rerun.outputs.reason }}
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: context.payload.issue.number,
+              body: `CI was not started. ${process.env.REASON || "Check the workflow logs for details."}`,
+            });

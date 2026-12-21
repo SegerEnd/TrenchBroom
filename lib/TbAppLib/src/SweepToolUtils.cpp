@@ -21,7 +21,7 @@
 #include "ui/SweepToolUtils.h"
 
 #include "base/Logger.h"
-#include "gl/MaterialManager.h"
+#include "mdl/AssetManager.h"
 #include "mdl/BrushBuilder.h"
 #include "mdl/BrushFace.h" // IWYU pragma: keep
 #include "mdl/BrushNode.h"
@@ -31,6 +31,7 @@
 #include "mdl/Map.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/MaterialManager.h"
 #include "mdl/Node.h"
 #include "mdl/Transaction.h"
 #include "mdl/WorldNode.h"
@@ -51,7 +52,7 @@
 
 #include <array>
 #include <cmath>
-#include <map>
+#include <iterator>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -324,7 +325,8 @@ vm::mat4x4d stationTransform(
     stationArcPivot(source, transform, parameters, rotationFull));
 }
 
-std::map<mdl::Node*, std::vector<std::unique_ptr<mdl::BrushNode>>> generateSweepBrushes(
+kdl::flat_map<mdl::Node*, std::vector<std::unique_ptr<mdl::BrushNode>>>
+generateSweepBrushes(
   mdl::Map& map,
   const SweepSource& source,
   const SweepTransform& transform,
@@ -337,7 +339,7 @@ std::map<mdl::Node*, std::vector<std::unique_ptr<mdl::BrushNode>>> generateSweep
     map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes};
 
   const auto materialName = map.currentMaterialName();
-  auto* material = map.materialManager().material(materialName);
+  auto* material = map.assetManager().materialManager().material(materialName);
 
   const auto snapToInteger = parameters.alignment == SweepAlignment::Integer;
   const auto N = parameters.segments;
@@ -354,7 +356,7 @@ std::map<mdl::Node*, std::vector<std::unique_ptr<mdl::BrushNode>>> generateSweep
   };
 
   // each source face produces its own run of brushes, grouped under its original parent
-  auto result = std::map<mdl::Node*, std::vector<std::unique_ptr<mdl::BrushNode>>>{};
+  auto result = kdl::flat_map<mdl::Node*, std::vector<std::unique_ptr<mdl::BrushNode>>>{};
   for (const auto& sourceFace : source.faces)
   {
     // fall back to the default insertion parent if the captured parent has been deleted

@@ -25,18 +25,19 @@
 #include "mdl/Matchers.h"
 #include "mdl/Polyhedron3.h"
 
-#include "kd/range_fold.h"
+#include "kd/ranges/contains.h"
+#include "kd/ranges/fold.h"
 #include "kd/ranges/to.h"
 #include "kd/result.h"
 
 #include "vm/approx.h"
 #include "vm/constants.h"
 
-#include <algorithm>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_contains.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
@@ -68,7 +69,7 @@ auto makeBrush(const std::vector<std::tuple<vm::vec3d, vm::vec3d, vm::vec3d>>& f
 
 auto getMergedBounds(const std::vector<Brush>& brushes)
 {
-  return kdl::fold_left_first(
+  return kdl::ranges::fold_left_first(
     brushes | std::views::transform([](const auto& brush) { return brush.bounds(); }),
     [](const auto& lhs, const auto& rhs) { return vm::merge(lhs, rhs); });
 }
@@ -402,7 +403,7 @@ TEST_CASE("BrushBuilder")
                 {{128, 64, 16}, {128, -64, 0}, {128, -64, 16}},
               });
 
-              CHECK(std::ranges::find(brushes, expectedBrush) != brushes.end());
+              CHECK(kdl::ranges::contains(brushes, expectedBrush));
             })
           | kdl::transform_error([](const auto& e) { FAIL(e); });
       }
@@ -512,6 +513,89 @@ TEST_CASE("BrushBuilder")
             "someName")
           == Result<std::vector<Brush>>{std::vector<Brush>{}});
       }
+    }
+  }
+
+  SECTION("createSpandrelForArch")
+  {
+    auto builder = BrushBuilder{MapFormat::Standard, worldBounds};
+
+    SECTION("Edge aligned")
+    {
+      const auto bounds = vm::bbox3d{{-128, -64, 0}, {128, 64, 64}};
+      builder.createSpandrelForArch(
+        bounds, 16.0, EdgeAlignedCircle{16}, vm::axis::y, "someName")
+        | kdl::transform([&](const auto& brushes) {
+            REQUIRE(brushes.size() == 6u);
+
+            // Check only one brush to avoid clutter.
+            const auto expectedBrush = makeBrush({
+              {{128, 64, 64},
+               {108.51316032288942, -64, 36.253087830433365},
+               {108.51316032288942, 64, 36.253087830433365}},
+              {{128, 64, 12.730391512298111},
+               {108.51316032288942, -64, 36.253087830433365},
+               {128, -64, 12.730391512298111}},
+              {{128, -64, 64},
+               {128, -64, 12.730391512298111},
+               {108.51316032288942, -64, 36.253087830433365}},
+              {{128, 64, 64},
+               {108.51316032288942, 64, 36.253087830433365},
+               {128, 64, 12.730391512298111}},
+              {{128, 64, 64}, {128, -64, 12.730391512298111}, {128, -64, 64}},
+            });
+
+            CHECK_THAT(
+              brushes, Contains(MatchesBrushVertices(expectedBrush, vertexEpsilon)));
+          })
+        | kdl::transform_error([](const auto& e) { FAIL(e); });
+    }
+
+    SECTION("Scalable")
+    {
+      const auto bounds = vm::bbox3d{{-128, -64, 0}, {128, 64, 64}};
+      builder.createSpandrelForArch(
+        bounds, 16.0, ScalableCircle{0}, vm::axis::y, "someName")
+        | kdl::transform([&](const auto& brushes) {
+            REQUIRE(brushes.size() == 4u);
+
+            // Check only one brush to avoid clutter.
+            const auto expectedBrush = makeBrush({
+              {{128, 64, 16}, {112, -64, 48}, {128, -64, 16}},
+              {{128, 64, 64}, {112, -64, 48}, {112, 64, 48}},
+              {{128, -64, 64}, {128, -64, 16}, {112, -64, 48}},
+              {{128, 64, 64}, {112, 64, 48}, {128, 64, 16}},
+              {{128, 64, 64}, {128, -64, 16}, {128, -64, 64}},
+            });
+
+            CHECK_THAT(
+              brushes, Contains(MatchesBrushVertices(expectedBrush, vertexEpsilon)));
+          })
+        | kdl::transform_error([](const auto& e) { FAIL(e); });
+    }
+
+    SECTION("Along each axis")
+    {
+      const auto bounds = vm::bbox3d{-64.0, 64.0};
+      const auto axis = GENERATE(vm::axis::x, vm::axis::y, vm::axis::z);
+      CAPTURE(axis);
+
+      builder.createSpandrelForArch(bounds, 16.0, EdgeAlignedCircle{8}, axis, "someName")
+        | kdl::transform([&](const auto& brushes) { CHECK(brushes.size() == 2u); })
+        | kdl::transform_error([](const auto& e) { FAIL(e); });
+    }
+
+    SECTION("Degenerate bounds do not error")
+    {
+      const auto bounds = GENERATE(
+        vm::bbox3d{{-128, -64, 0}, {128, 64, 0}},
+        vm::bbox3d{{-128, 0, 0}, {128, 0, 64}},
+        vm::bbox3d{{0, -64, 0}, {0, 64, 64}});
+
+      CHECK(
+        builder.createSpandrelForArch(
+          bounds, 16.0, EdgeAlignedCircle{12}, vm::axis::x, "someName")
+        == Result<std::vector<Brush>>{std::vector<Brush>{}});
     }
   }
 
@@ -686,6 +770,35 @@ TEST_CASE("BrushBuilder")
     }
   }
 
+  SECTION("createRockFormation")
+  {
+    auto builder = BrushBuilder{MapFormat::Standard, worldBounds};
+
+    SECTION("Thin or small bounds do not error")
+    {
+      // Rounding to the integer grid flattens some of the pieces in these bounds.
+      const auto type = GENERATE(from_range(RockTypes));
+      const auto bounds = GENERATE(
+        vm::bbox3d{{0, 0, 0}, {64, 64, 2}},
+        vm::bbox3d{{0, 0, 0}, {2, 64, 64}},
+        vm::bbox3d{{0, 0, 0}, {2, 2, 2}},
+        vm::bbox3d{{0, 0, 0}, {0.5, 0.5, 0.5}});
+      const auto detail = GENERATE(0.0, 0.5, 1.0);
+      const auto seed = GENERATE(uint32_t{0}, uint32_t{1});
+
+      CAPTURE(type, bounds, detail, seed);
+
+      builder.createRockFormation(bounds, type, detail, seed, "someName")
+        | kdl::transform([](const auto& brushes) {
+            for (const auto& brush : brushes)
+            {
+              CHECK(brush.fullySpecified());
+            }
+          })
+        | kdl::transform_error([](const auto& e) { FAIL(e); });
+    }
+  }
+
   SECTION("createBrush")
   {
     auto builder = BrushBuilder{MapFormat::Standard, worldBounds};
@@ -748,6 +861,27 @@ TEST_CASE("BrushBuilder")
     SECTION("fails for an empty polyhedron")
     {
       CHECK(builder.createBrush(Polyhedron3{}, "someName").is_error());
+    }
+
+    SECTION("takes the plane points of faces of source brushes on the same plane")
+    {
+      const auto source =
+        builder.createCuboid(vm::bbox3d{{-64, -32, -16}, {64, 32, 16}}, "someName")
+        | kdl::value();
+      const auto polyhedron = Polyhedron3{source.vertexPositions()};
+
+      const auto brush =
+        builder.createBrush(polyhedron, "someName", {&source}) | kdl::value();
+      REQUIRE(brush.faceCount() == source.faceCount());
+
+      for (const auto& face : brush.faces())
+      {
+        CAPTURE(face.boundary());
+
+        const auto sourceFaceIndex = source.findFace(face.boundary());
+        REQUIRE(sourceFaceIndex);
+        CHECK(face.points() == source.face(*sourceFaceIndex).points());
+      }
     }
   }
 }

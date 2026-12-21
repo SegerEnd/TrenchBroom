@@ -2,6 +2,10 @@ add_executable(TbMdlLibTest)
 EMBED_UTF8_MANIFEST(TbMdlLibTest)
 
 target_sources(TbMdlLibTest PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_AssetCache.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_AssetDependencies.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_AssetManager.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_AssetSources.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_AssetUtils.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Autosaver.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_BezierPatch.cpp
@@ -12,6 +16,7 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_CommandProcessor.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_CompareHits.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_CompilationConfig.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_CreateTextureResource.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_DecalDefinition.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_DefParser.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EditorContext.cpp
@@ -25,6 +30,7 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityModel.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityModelManager.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityNode.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityPropertiesVariableStore.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityRotation.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntParser.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_FgdParser.cpp
@@ -58,6 +64,7 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LoadMdlModel.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LoadMdxModel.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LoadMipTexture.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LoadShaders.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LoadSpriteModel.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_LoadWalTexture.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map_Assets.cpp
@@ -83,6 +90,7 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Map.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MapFormat.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MapHeader.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MaterialManager.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_MaterialUtils.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ModelDefinition.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ModelUtils.cpp
@@ -97,6 +105,7 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Octree.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Palette.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ParseCompilationConfig.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ParseConfigExpression.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ParseGameConfig.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_ParseGameEngineConfig.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_PatchNode.cpp
@@ -106,6 +115,8 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Polyhedron.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_PortalFile.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Quake3ShaderParser.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_RecordingAssetSources.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_RockFormation.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Selection.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Tagging.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Transaction.cpp
@@ -113,6 +124,7 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_UvAlignment.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_UpdateLinkedGroupsCommand.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_UpdateLinkedGroupsHelper.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_UvAttributes.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_UvCoordSystem.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_UvUtils.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Validation.cpp

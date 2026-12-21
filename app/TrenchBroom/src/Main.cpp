@@ -18,9 +18,11 @@
  */
 
 #include <QApplication>
+#include <QComboBox>
 #include <QCommandLineParser>
 #include <QEvent>
 #include <QFile>
+#include <QFileInfo>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPalette>
@@ -28,7 +30,9 @@
 #include <QSettings>
 #include <QString>
 #include <QStyleHints>
+#include <QStyleOption>
 #include <QSurfaceFormat>
+#include <QTimer>
 #include <QtGlobal>
 
 #include "base/PreferenceManager.h"
@@ -40,12 +44,21 @@
 #include "ui/Contracts.h"
 #include "ui/CrashReporter.h"
 #include "ui/FileEventFilter.h"
+#include "ui/MapWindow.h"
 #include "ui/MapWindowManager.h"
 #include "ui/QPathUtils.h"
 #include "ui/QPreferenceStore.h"
 #include "ui/RecentDocuments.h"
 #include "ui/SystemPaths.h"
 
+#if !defined(Q_OS_MACOS)
+#include "singleinstance/SingleInstance.h"
+
+#include <chrono>
+#include <deque>
+#endif
+
+using namespace std::chrono_literals;
 using namespace tb;
 using namespace tb::ui;
 
@@ -151,6 +164,65 @@ void loadStyle(QApplication& app)
                ? 0
                : QProxyStyle::styleHint(hint, option, widget, returnData);
     }
+
+#if defined(Q_OS_MACOS)
+    QRect subElementRect(
+      SubElement element,
+      const QStyleOption* option,
+      const QWidget* widget = nullptr) const override
+    {
+      auto rect = QProxyStyle::subElementRect(element, option, widget);
+
+      // The macOS style draws small non-editable combo boxes further down than their
+      // layout item rect suggests, so their text ends up below the text of the other
+      // widgets in a row. Move the layout item rect so that it is vertically centered
+      // on the text again.
+      if (element == QStyle::SE_ComboBoxLayoutItem && rect.isValid())
+      {
+        if (const auto* comboBox = qobject_cast<const QComboBox*>(widget);
+            comboBox && !comboBox->isEditable())
+        {
+          auto comboBoxOption = QStyleOptionComboBox{};
+          comboBoxOption.initFrom(comboBox);
+          comboBoxOption.rect = option->rect;
+
+          const auto textRect = subControlRect(
+            QStyle::CC_ComboBox, &comboBoxOption, QStyle::SC_ComboBoxEditField, widget);
+          rect.translate(0, textRect.center().y() - rect.center().y());
+        }
+      }
+
+      // Since macOS 26, the macOS style also draws the text of push buttons further down
+      // than their layout item rect suggests; before that, the offset determined here is
+      // zero. Where the text is drawn depends on the height of the button, which isn't
+      // final yet when the layout item rect is requested, so determine the offset for a
+      // button of the preferred height.
+      if (element == QStyle::SE_PushButtonLayoutItem && rect.isValid())
+      {
+        if (const auto* button = qstyleoption_cast<const QStyleOptionButton*>(option))
+        {
+          const auto textSize = QSize{0, button->fontMetrics.height()};
+          const auto size =
+            sizeFromContents(QStyle::CT_PushButton, button, textSize, widget);
+
+          auto sizedButton = *button;
+          sizedButton.rect.setHeight(size.height());
+
+          const auto textRect =
+            subElementRect(QStyle::SE_PushButtonContents, &sizedButton, widget);
+          const auto itemRect =
+            QProxyStyle::subElementRect(element, &sizedButton, widget);
+
+          // subtract the doubled centers so that the offset is rounded only once
+          const auto offset =
+            (textRect.top() + textRect.bottom() - itemRect.top() - itemRect.bottom()) / 2;
+          rect.translate(0, offset);
+        }
+      }
+
+      return rect;
+    }
+#endif
   };
 
   // Apply either the Fusion style + dark palette, or the system style
@@ -212,12 +284,8 @@ auto createAppController()
 
 bool openFiles(AppController& appController, const QStringList& fileNames)
 {
-  const auto filesToOpen = AppController::useSDI && !fileNames.empty()
-                             ? QStringList{fileNames.front()}
-                             : fileNames;
-
   auto anyDocumentOpened = false;
-  for (const auto& fileName : filesToOpen)
+  for (const auto& fileName : fileNames)
   {
     const auto path = ui::pathFromQString(fileName);
     if (!path.empty() && appController.openDocument(path))
@@ -229,7 +297,10 @@ bool openFiles(AppController& appController, const QStringList& fileNames)
   return anyDocumentOpened;
 }
 
-bool parseCommandLineAndOpenFiles(AppController& appController)
+/**
+ * Parses the command line, applies any options, and returns the files to open.
+ */
+QStringList parseCommandLine()
 {
   auto parser = QCommandLineParser{};
   parser.addOption(QCommandLineOption("portable"));
@@ -244,8 +315,140 @@ bool parseCommandLineAndOpenFiles(AppController& appController)
     prefs.saveChanges();
   }
 
-  return openFiles(appController, parser.positionalArguments());
+  return parser.positionalArguments();
 }
+
+#if !defined(Q_OS_MACOS)
+
+/**
+ * Returns the key that identifies instances of TrenchBroom which should not run at the
+ * same time.
+ *
+ * Separate installations of TrenchBroom can run side by side, but the same executable
+ * can only run once, since the updater cannot replace it otherwise. A portable instance
+ * uses its own user data, so it may run alongside a regular instance.
+ */
+QString singleInstanceKey()
+{
+  // the AppImage is mounted at a different path every time it is started
+  const auto appPath =
+    pathAsQString(SystemPaths::appImageFile().value_or(SystemPaths::appFile()));
+
+  auto canonicalAppPath = QFileInfo{appPath}.canonicalFilePath();
+  if (canonicalAppPath.isEmpty())
+  {
+    canonicalAppPath = appPath;
+  }
+
+#if defined(Q_OS_WIN)
+  // paths are case insensitive on Windows
+  canonicalAppPath = canonicalAppPath.toLower();
+#endif
+
+  return singleinstance::makeKey(
+    u"TrenchBroom",
+    {canonicalAppPath, SystemPaths::isPortable() ? "portable" : "regular"});
+}
+
+QStringList toAbsolutePaths(const QStringList& fileNames)
+{
+  auto result = QStringList{};
+  for (const auto& fileName : fileNames)
+  {
+    result.push_back(QFileInfo{fileName}.absoluteFilePath());
+  }
+  return result;
+}
+
+void activateWindow(QWidget& window)
+{
+  window.setWindowState(window.windowState() & ~Qt::WindowMinimized);
+  window.show();
+  window.raise();
+  window.activateWindow();
+}
+
+/**
+ * Opens the files sent by other instances of TrenchBroom.
+ *
+ * Requests are handled one at a time, and only when no modal dialog is open. Opening a
+ * file can show dialogs of its own, and new requests can arrive while they are open, e.g.
+ * when several files are opened from the file explorer at once.
+ */
+class ForwardedFileOpener : public QObject
+{
+private:
+  AppController& m_appController;
+  std::deque<QStringList> m_pendingRequests;
+  bool m_processing = false;
+
+public:
+  explicit ForwardedFileOpener(AppController& appController)
+    : m_appController{appController}
+  {
+  }
+
+  void enqueue(QStringList fileNames)
+  {
+    m_pendingRequests.push_back(std::move(fileNames));
+
+    if (auto* modalWidget = QApplication::activeModalWidget();
+        modalWidget && !m_processing)
+    {
+      // let the user know why the request isn't handled yet
+      activateWindow(*modalWidget);
+    }
+
+    scheduleProcessing(0ms);
+  }
+
+private:
+  void scheduleProcessing(const std::chrono::milliseconds delay)
+  {
+    QTimer::singleShot(delay, this, [this]() { processNextRequest(); });
+  }
+
+  void processNextRequest()
+  {
+    if (m_processing || m_pendingRequests.empty())
+    {
+      return;
+    }
+
+    if (QApplication::activeModalWidget())
+    {
+      scheduleProcessing(250ms);
+      return;
+    }
+
+    m_processing = true;
+
+    const auto fileNames = std::move(m_pendingRequests.front());
+    m_pendingRequests.pop_front();
+
+    if (!openFiles(m_appController, fileNames))
+    {
+      // the other instance was started without files, or none of them could be opened
+      if (auto* mapWindow = m_appController.mapWindowManager().topMapWindow())
+      {
+        activateWindow(*mapWindow);
+      }
+      else
+      {
+        m_appController.showWelcomeWindow();
+      }
+    }
+
+    m_processing = false;
+
+    if (!m_pendingRequests.empty())
+    {
+      scheduleProcessing(0ms);
+    }
+  }
+};
+
+#endif
 
 
 } // namespace
@@ -326,6 +529,20 @@ int main(int argc, char* argv[])
   PreferenceManager::createInstance(
     std::make_unique<QPreferenceStore>(pathAsQString(SystemPaths::preferenceFilePath())));
 
+  const auto fileNames = parseCommandLine();
+
+#if !defined(Q_OS_MACOS)
+  // On macOS, the system ensures that only one instance is running and sends the files
+  // to open via QFileOpenEvent instead (see FileEventFilter).
+  auto singleInstance = singleinstance::SingleInstance{singleInstanceKey(), 5s};
+  if (
+    singleInstance.role() == singleinstance::Role::Secondary
+    && singleInstance.sendMessage(toAbsolutePaths(fileNames), 10s))
+  {
+    return 0;
+  }
+#endif
+
   // Style sheets must be loaded before creating the app controller, or they won't apply
   // to the welcome window, which the app controller creates
   loadStyleSheets();
@@ -335,7 +552,17 @@ int main(int argc, char* argv[])
   auto crashReporter = CrashReporter{*appController};
   setContractViolationHandler(crashReporter);
 
-#ifdef __APPLE__
+#if !defined(Q_OS_MACOS)
+  // Connect before any event loop runs, or messages could be lost.
+  auto forwardedFileOpener = ForwardedFileOpener{*appController};
+  QObject::connect(
+    &singleInstance,
+    &singleinstance::SingleInstance::messageReceived,
+    &forwardedFileOpener,
+    &ForwardedFileOpener::enqueue);
+#endif
+
+#if defined(Q_OS_MACOS)
   app.setQuitOnLastWindowClosed(false);
   populateMainMenu(*appController);
   installFileEventFilter(*appController);
@@ -344,7 +571,7 @@ int main(int argc, char* argv[])
   appController->askForAutoUpdates();
   appController->triggerAutoUpdateCheck();
 
-  if (!parseCommandLineAndOpenFiles(*appController))
+  if (!openFiles(*appController, fileNames))
   {
     appController->showWelcomeWindow();
   }

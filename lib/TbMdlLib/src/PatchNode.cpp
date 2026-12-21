@@ -41,6 +41,7 @@
 #include "vm/intersection.h"
 #include "vm/vec_io.h" // IWYU pragma: keep
 
+#include <ranges>
 #include <string>
 
 namespace tb::mdl
@@ -286,17 +287,18 @@ PatchGrid makePatchGrid(const BezierPatch& patch, const size_t subdivisionsPerSu
   contract_assert(patchGrid.size() == normals.size());
 
   auto points = std::vector<PatchGrid::Point>{};
-  auto boundsBuilder = vm::bbox3d::builder{};
   for (const auto [point, normal] : kdl::views::zip(patchGrid, normals))
   {
     const auto position = vm::slice<3>(point, 0);
     const auto uvCoords = vm::slice<2>(point, 3);
     points.push_back(PatchGrid::Point{position, uvCoords, normal});
-    boundsBuilder.add(position);
   }
+  contract_pre(!points.empty());
 
-  return {
-    gridPointRowCount, gridPointColumnCount, std::move(points), boundsBuilder.bounds()};
+  const auto bounds =
+    *vm::bbox3d::build(points | std::views::transform(&PatchGrid::Point::position));
+
+  return {gridPointRowCount, gridPointColumnCount, std::move(points), bounds};
 }
 
 const HitType::Type PatchNode::PatchHitType = HitType::freeType();
@@ -395,11 +397,12 @@ double PatchNode::doGetProjectedArea(const vm::axis::type axis) const
   }
 }
 
-Node* PatchNode::doClone(const vm::bbox3d&) const
+std::unique_ptr<Node> PatchNode::doClone(const vm::bbox3d&) const
 {
   auto result = std::make_unique<PatchNode>(m_patch);
   cloneLinkId(*result);
-  return result.release();
+  cloneAttributes(*result);
+  return result;
 }
 
 bool PatchNode::doCanAddChild(const Node&) const
@@ -480,12 +483,12 @@ Node* PatchNode::doGetContainer()
 
 LayerNode* PatchNode::doGetContainingLayer()
 {
-  return findContainingLayer(this);
+  return findContainingLayer(*this);
 }
 
 GroupNode* PatchNode::doGetContainingGroup()
 {
-  return findContainingGroup(this);
+  return findContainingGroup(*this);
 }
 
 void PatchNode::doAcceptTagVisitor(TagVisitor& visitor)

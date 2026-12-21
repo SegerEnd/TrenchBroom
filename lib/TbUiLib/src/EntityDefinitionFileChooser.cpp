@@ -41,6 +41,7 @@
 #include "kd/contracts.h"
 #include "kd/range_utils.h"
 #include "kd/ranges/to.h"
+#include "kd/string_compare_natural.h"
 #include "kd/vector_utils.h"
 
 namespace tb::ui
@@ -56,6 +57,14 @@ std::vector<mdl::EntityDefinitionFileSpec> allEntityDefinitionFiles(
              return mdl::EntityDefinitionFileSpec::makeBuiltin(path);
            })
          | kdl::ranges::to<std::vector>();
+}
+
+bool lessNatural(
+  const mdl::EntityDefinitionFileSpec& lhs, const mdl::EntityDefinitionFileSpec& rhs)
+{
+  return lhs.type != rhs.type
+           ? lhs.type < rhs.type
+           : kdl::ci::string_less_natural{}(lhs.path.string(), rhs.path.string());
 }
 
 } // namespace
@@ -126,7 +135,8 @@ void EntityDefinitionFileChooser::createGui()
   m_browseExternal = new QPushButton{tr("Browse...")};
   m_browseExternal->setToolTip(tr("Click to browse for an entity definition file"));
   m_reloadExternal = new QPushButton{tr("Reload")};
-  m_reloadExternal->setToolTip(tr("Reload the currently loaded entity definition file"));
+  m_reloadExternal->setToolTip(
+    tr("Reload all assets, including the entity definition file"));
 
   auto* externalLayout = new QHBoxLayout{};
   externalLayout->addWidget(m_externalLabel, 1);
@@ -170,8 +180,7 @@ void EntityDefinitionFileChooser::connectObservers()
   m_notifierConnection +=
     m_document.documentWasLoadedNotifier.connect([&] { refresh(); });
 
-  m_notifierConnection +=
-    m_document.entityDefinitionsDidChangeNotifier.connect([&] { refresh(); });
+  m_notifierConnection += m_document.assetsDidChangeNotifier.connect([&] { refresh(); });
 }
 
 void EntityDefinitionFileChooser::refresh()
@@ -182,7 +191,7 @@ void EntityDefinitionFileChooser::refresh()
 
   const auto& map = m_document.map();
   auto specs = allEntityDefinitionFiles(map.gameInfo().gameConfig);
-  specs = kdl::vec_sort(std::move(specs));
+  specs = kdl::vec_sort(std::move(specs), lessNatural);
 
   for (const auto& spec : specs)
   {
@@ -278,7 +287,7 @@ void EntityDefinitionFileChooser::chooseExternalClicked()
 
 void EntityDefinitionFileChooser::reloadExternalClicked()
 {
-  reloadEntityDefinitions(m_document.map());
+  reloadAssets(m_document.map());
 }
 
 } // namespace tb::ui

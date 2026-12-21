@@ -25,6 +25,7 @@
 #include "fs/PathInfo.h"
 #include "fs/TraversalMode.h"
 
+#include "kd/filesystem_utils.h"
 #include "kd/path_utils.h"
 #include "kd/result.h"
 
@@ -160,6 +161,24 @@ const FileSystemMetadata* DiskFileSystem::metadata(
   return nullptr;
 }
 
+std::optional<FileStamp> DiskFileSystem::fileStamp(
+  const std::filesystem::path& path) const
+{
+  const auto lock = std::shared_lock{m_mutex};
+  if (!m_cacheRoot)
+  {
+    return std::nullopt;
+  }
+
+  return withCachedEntry(
+    cacheLookupKey(path.lexically_normal()),
+    *m_cacheRoot,
+    std::filesystem::path{},
+    [&](
+      const auto&, const auto& entryPath) { return Disk::fileStamp(m_root / entryPath); },
+    std::nullopt);
+}
+
 Result<std::vector<std::filesystem::path>> DiskFileSystem::doFind(
   const std::filesystem::path& path, const TraversalMode& traversalMode) const
 {
@@ -214,7 +233,7 @@ Result<void> WritableDiskFileSystem::doCreateFile(
   const std::filesystem::path& path, const std::string& contents)
 {
   return reloadAfterWrite(makeAbsolute(path) | kdl::and_then([&](const auto& absPath) {
-                            return Disk::withOutputStream(
+                            return kdl::with_ostream(
                               absPath, [&](auto& stream) { stream << contents; });
                           }));
 }

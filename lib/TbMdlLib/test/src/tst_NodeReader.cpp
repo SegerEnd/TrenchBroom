@@ -20,6 +20,7 @@
 #include "TestParserStatus.h"
 #include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
+#include "mdl/EntityNode.h"
 #include "mdl/GroupNode.h"
 #include "mdl/NodeReader.h"
 #include "mdl/ParaxialUvCoordSystem.h"
@@ -70,7 +71,7 @@ TEST_CASE("NodeReader")
       NodeReader::read(data, MapFormat::Standard, worldBounds, {}, status, taskManager);
     REQUIRE(nodes);
 
-    auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().at(0)->children().at(0));
+    auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().at(0)->children()[0]);
     REQUIRE(brushNode != nullptr);
 
     auto brush = brushNode->brush();
@@ -102,14 +103,57 @@ TEST_CASE("NodeReader")
       NodeReader::read(data, MapFormat::Standard, worldBounds, {}, status, taskManager);
     REQUIRE(nodes);
 
-    auto* groupNode = dynamic_cast<GroupNode*>(nodes.value().at(0));
+    auto* groupNode = dynamic_cast<GroupNode*>(nodes.value().at(0).get());
     REQUIRE(groupNode != nullptr);
 
-    auto* brushNode = dynamic_cast<BrushNode*>(groupNode->children().at(0));
+    auto* brushNode = dynamic_cast<BrushNode*>(groupNode->children()[0]);
     REQUIRE(brushNode != nullptr);
 
     const auto brush = brushNode->brush();
     CHECK(brush.face(0).uvCoordSystem().is<ParaxialUvCoordSystem>());
+  }
+
+  SECTION("readEntityWithPropertiesAfterBrushes")
+  {
+    // https://github.com/TrenchBroom/TrenchBroom/issues/5589
+
+    const auto data = R"(
+{
+{
+( -64 -64 -16 ) ( -64 -63 -16 ) ( -64 -64 -15 ) __TB_empty 0 0 0 1 1
+( -64 -64 -16 ) ( -64 -64 -15 ) ( -63 -64 -16 ) __TB_empty 0 0 0 1 1
+( -64 -64 -16 ) ( -63 -64 -16 ) ( -64 -63 -16 ) __TB_empty 0 0 0 1 1
+( 64 64 16 ) ( 64 65 16 ) ( 65 64 16 ) __TB_empty 0 0 0 1 1
+( 64 64 16 ) ( 65 64 16 ) ( 64 64 17 ) __TB_empty 0 0 0 1 1
+( 64 64 16 ) ( 64 64 17 ) ( 64 65 16 ) __TB_empty 0 0 0 1 1
+}
+"classname" "func_door"
+{
+( 0 0 0 ) ( 0 1 0 ) ( 0 0 1 ) __TB_empty 0 0 0 1 1
+( 0 0 0 ) ( 0 0 1 ) ( 1 0 0 ) __TB_empty 0 0 0 1 1
+( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) __TB_empty 0 0 0 1 1
+( 64 64 64 ) ( 64 65 64 ) ( 65 64 64 ) __TB_empty 0 0 0 1 1
+( 64 64 64 ) ( 65 64 64 ) ( 64 64 65 ) __TB_empty 0 0 0 1 1
+( 64 64 64 ) ( 64 64 65 ) ( 64 65 64 ) __TB_empty 0 0 0 1 1
+}
+"targetname" "door"
+}
+)";
+
+    auto nodes =
+      NodeReader::read(data, MapFormat::Standard, worldBounds, {}, status, taskManager);
+    REQUIRE(nodes);
+    REQUIRE(nodes.value().size() == 1u);
+
+    auto* entityNode = dynamic_cast<EntityNode*>(nodes.value().front().get());
+    REQUIRE(entityNode != nullptr);
+    CHECK(
+      entityNode->entity().properties()
+      == std::vector<EntityProperty>{
+        {"classname", "func_door"},
+        {"targetname", "door"},
+      });
+    CHECK(entityNode->childCount() == 2u);
   }
 
   SECTION("reportsBrushErrorsWithLocation")
@@ -135,6 +179,80 @@ TEST_CASE("NodeReader")
     CHECK(
       status.messages(LogLevel::Error)
       == std::vector<std::string>{"At line 4, column 1: Brush is incomplete"});
+  }
+
+  SECTION("skipsAndLogsFaceWithInvalidUvAttributes")
+  {
+    // brush 0's last face has a scale so large that its UV coordinate system matrix
+    // isn't invertible; the face gets skipped, which leaves the brush incomplete (this
+    // is otherwise the same brush geometry as reportsBrushErrorsWithLocation). brush 1
+    // is unaffected and should still load.
+    const auto data = R"(
+{
+"classname" "worldspawn"
+{
+( -64 -64 -16 ) ( -64 -63 -16 ) ( -64 -64 -15 ) __TB_empty 0 0 0 1 1
+( -64 -64 -16 ) ( -64 -64 -15 ) ( -63 -64 -16 ) __TB_empty 0 0 0 1 1
+( -64 -64 -16 ) ( -63 -64 -16 ) ( -64 -63 -16 ) __TB_empty 0 0 0 1 1
+( 64 64 16 ) ( 64 65 16 ) ( 65 64 16 ) __TB_empty 0 0 0 1 1
+( 64 64 16 ) ( 65 64 16 ) ( 64 64 17 ) __TB_empty 0 0 0 1 1
+( 64 64 16 ) ( 64 64 17 ) ( 64 65 16 ) __TB_empty 0 0 0 1e30 1e30
+}
+{
+( -256 -256 -256 ) ( -256 -255 -256 ) ( -256 -256 -255 ) __TB_empty 0 0 0 1 1
+( -256 -256 -256 ) ( -256 -256 -255 ) ( -255 -256 -256 ) __TB_empty 0 0 0 1 1
+( -256 -256 -256 ) ( -255 -256 -256 ) ( -256 -255 -256 ) __TB_empty 0 0 0 1 1
+( 256 256 256 ) ( 256 257 256 ) ( 257 256 256 ) __TB_empty 0 0 0 1 1
+( 256 256 256 ) ( 257 256 256 ) ( 256 256 257 ) __TB_empty 0 0 0 1 1
+( 256 256 256 ) ( 256 256 257 ) ( 256 257 256 ) __TB_empty 0 0 0 1 1
+}
+}
+)";
+
+    auto nodes =
+      NodeReader::read(data, MapFormat::Standard, worldBounds, {}, status, taskManager);
+    REQUIRE(nodes);
+
+    CHECK(
+      status.messages(LogLevel::Error)
+      == std::vector<std::string>{
+        "At line 9, column 60: Skipping face: UV coordinate system is not invertible",
+        "At line 4, column 1: Brush is incomplete",
+      });
+
+    const auto& children = nodes.value().at(0)->children();
+    REQUIRE(children.size() == 1u);
+
+    auto* brushNode = dynamic_cast<BrushNode*>(children[0]);
+    REQUIRE(brushNode != nullptr);
+    CHECK(brushNode->brush().bounds() == vm::bbox3d{{-256, -256, -256}, {256, 256, 256}});
+  }
+
+  SECTION("loadsFaceWithZeroUvScale")
+  {
+    // a scale of 0 is invalid for editing (InvalidUvScaleValidator flags it and offers a
+    // quick fix), but it must still load rather than being rejected outright
+    const auto data = R"(
+{
+"classname" "worldspawn"
+{
+( -64 -64 -16 ) ( -64 -63 -16 ) ( -64 -64 -15 ) __TB_empty 0 0 0 1 1
+( -64 -64 -16 ) ( -64 -64 -15 ) ( -63 -64 -16 ) __TB_empty 0 0 0 1 1
+( -64 -64 -16 ) ( -63 -64 -16 ) ( -64 -63 -16 ) __TB_empty 0 0 0 1 1
+( 64 64 16 ) ( 64 65 16 ) ( 65 64 16 ) __TB_empty 0 0 0 1 1
+( 64 64 16 ) ( 65 64 16 ) ( 64 64 17 ) __TB_empty 0 0 0 1 1
+( 64 64 16 ) ( 64 64 17 ) ( 64 65 16 ) __TB_empty 0 0 0 0 0
+}
+}
+)";
+
+    auto nodes =
+      NodeReader::read(data, MapFormat::Standard, worldBounds, {}, status, taskManager);
+    REQUIRE(nodes);
+    CHECK(status.messages(LogLevel::Error).empty());
+
+    auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().at(0)->children()[0]);
+    REQUIRE(brushNode != nullptr);
   }
 
   SECTION("readScientificNotation")

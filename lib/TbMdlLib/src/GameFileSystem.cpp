@@ -24,6 +24,7 @@
 #include "fs/DiskIO.h"
 #include "fs/DkPakFileSystem.h"
 #include "fs/IdPakFileSystem.h"
+#include "fs/ImageFileSystem.h"
 #include "fs/PathInfo.h"
 #include "fs/TraversalMode.h"
 #include "fs/WadFileSystem.h"
@@ -34,21 +35,59 @@
 #include "kd/ranges/as_rvalue_view.h"
 #include "kd/result_fold.h"
 #include "kd/string_compare.h"
+#include "kd/string_compare_natural.h"
+#include "kd/unpack.h"
 
 #include <memory>
 #include <ranges>
 
 namespace tb::mdl
 {
+namespace
+{
+
+template <typename T>
+Result<std::unique_ptr<fs::ImageFileSystemBase>> openImage(
+  const std::filesystem::path& path)
+{
+  return fs::Disk::openFile(path) | kdl::and_then([](auto file) {
+           return fs::createImageFileSystem<T>(std::move(file));
+         })
+         | kdl::transform([](auto fs) {
+             return std::unique_ptr<fs::ImageFileSystemBase>{std::move(fs)};
+           });
+}
+
+Result<std::unique_ptr<fs::ImageFileSystemBase>> openPackage(
+  const std::string& packageFormat, const std::filesystem::path& path)
+{
+  if (kdl::ci::str_is_equal(packageFormat, "idpak"))
+  {
+    return openImage<fs::IdPakFileSystem>(path);
+  }
+  else if (kdl::ci::str_is_equal(packageFormat, "dkpak"))
+  {
+    return openImage<fs::DkPakFileSystem>(path);
+  }
+  else if (kdl::ci::str_is_equal(packageFormat, "zip"))
+  {
+    return openImage<fs::ZipFileSystem>(path);
+  }
+  return Error{"Unknown package format: " + packageFormat};
+}
+
+} // namespace
 
 void GameFileSystem::initialize(
   const EnvironmentConfig& environmentConfig,
   const GameConfig& gameConfig,
   const std::filesystem::path& gamePath,
   const std::vector<std::filesystem::path>& additionalSearchPaths,
+  const std::vector<std::filesystem::path>& wadSearchPaths,
+  const std::vector<std::filesystem::path>& wadPaths,
   Logger& logger)
 {
-  unmountAll();
+  m_virtualFs.unmountAll();
 
   addDefaultAssetPaths(environmentConfig, gameConfig, logger);
 
@@ -56,16 +95,50 @@ void GameFileSystem::initialize(
   {
     addGameFileSystems(gameConfig, gamePath, additionalSearchPaths, logger);
   }
+
+  mountWads(gameConfig.materialConfig.root, wadSearchPaths, wadPaths, logger);
+
+  removeUnmountedImages();
 }
 
-void GameFileSystem::reloadWads(
-  const std::filesystem::path& rootPath,
-  const std::vector<std::filesystem::path>& wadSearchPaths,
-  const std::vector<std::filesystem::path>& wadPaths,
-  Logger& logger)
+Result<std::filesystem::path> GameFileSystem::makeAbsolute(
+  const std::filesystem::path& path) const
 {
-  unmountWads();
-  mountWads(rootPath, wadSearchPaths, wadPaths, logger);
+  return m_virtualFs.makeAbsolute(path);
+}
+
+Result<void> GameFileSystem::reload()
+{
+  return m_virtualFs.reload();
+}
+
+fs::PathInfo GameFileSystem::pathInfo(const std::filesystem::path& path) const
+{
+  return m_virtualFs.pathInfo(path);
+}
+
+const fs::FileSystemMetadata* GameFileSystem::metadata(
+  const std::filesystem::path& path, const std::string& key) const
+{
+  return m_virtualFs.metadata(path, key);
+}
+
+std::optional<fs::FileStamp> GameFileSystem::fileStamp(
+  const std::filesystem::path& path) const
+{
+  return m_virtualFs.fileStamp(path);
+}
+
+Result<std::vector<std::filesystem::path>> GameFileSystem::doFind(
+  const std::filesystem::path& path, const fs::TraversalMode& traversalMode) const
+{
+  return m_virtualFs.find(path, traversalMode);
+}
+
+Result<std::shared_ptr<fs::File>> GameFileSystem::doOpenFile(
+  const std::filesystem::path& path) const
+{
+  return m_virtualFs.openFile(path);
 }
 
 void GameFileSystem::addDefaultAssetPaths(
@@ -120,43 +193,8 @@ void GameFileSystem::addSearchPath(
 void GameFileSystem::addFileSystemPath(const std::filesystem::path& path, Logger& logger)
 {
   logger.info() << "Adding file system path " << path;
-  mount("", std::make_unique<fs::DiskFileSystem>(path));
+  m_virtualFs.mount("", std::make_unique<fs::DiskFileSystem>(path));
 }
-
-namespace
-{
-Result<std::unique_ptr<fs::FileSystem>> createImageFileSystem(
-  const std::string& packageFormat, const std::filesystem::path& path)
-{
-  const auto setMetadataAndCast = [&](auto fs) {
-    fs->setMetadata(fs::makeImageFileSystemMetadata(path));
-    return std::unique_ptr<fs::FileSystem>{std::move(fs)};
-  };
-
-  if (kdl::ci::str_is_equal(packageFormat, "idpak"))
-  {
-    return fs::Disk::openFile(path) | kdl::and_then([&](auto file) {
-             return fs::createImageFileSystem<fs::IdPakFileSystem>(std::move(file));
-           })
-           | kdl::transform(setMetadataAndCast);
-  }
-  else if (kdl::ci::str_is_equal(packageFormat, "dkpak"))
-  {
-    return fs::Disk::openFile(path) | kdl::and_then([&](auto file) {
-             return fs::createImageFileSystem<fs::DkPakFileSystem>(std::move(file));
-           })
-           | kdl::transform(setMetadataAndCast);
-  }
-  else if (kdl::ci::str_is_equal(packageFormat, "zip"))
-  {
-    return fs::Disk::openFile(path) | kdl::and_then([&](auto file) {
-             return fs::createImageFileSystem<fs::ZipFileSystem>(std::move(file));
-           })
-           | kdl::transform(setMetadataAndCast);
-  }
-  return Error{"Unknown package format: " + packageFormat};
-}
-} // namespace
 
 void GameFileSystem::addFileSystemPackages(
   const GameConfig& config, const std::filesystem::path& searchPath, Logger& logger)
@@ -174,15 +212,22 @@ void GameFileSystem::addFileSystemPackages(
       fs::TraversalMode::Flat,
       fs::makeExtensionPathMatcher(packageExtensions))
       | kdl::and_then([&](auto packagePaths) {
-          std::ranges::sort(packagePaths);
+          std::ranges::sort(
+            packagePaths, kdl::ci::string_less_natural{}, [](const auto& p) {
+              return p.string();
+            });
           return packagePaths | kdl::views::as_rvalue
                  | std::views::transform([&](auto absPackagePath) {
-                     return createImageFileSystem(packageFormat, absPackagePath)
-                            | kdl::transform([&](auto fs) {
+                     return mountImage(
+                              "",
+                              absPackagePath,
+                              [&](const auto& path) {
+                                return openPackage(packageFormat, path);
+                              })
+                            | kdl::transform([&]() {
                                 logger.info()
                                   << "Adding file system package "
                                   << absPackagePath.lexically_relative(searchPath);
-                                mount("", std::move(fs));
                               });
                    })
                  | kdl::fold;
@@ -202,24 +247,48 @@ void GameFileSystem::mountWads(
   for (const auto& wadPath : wadPaths)
   {
     const auto resolvedWadPath = fs::Disk::resolvePath(wadSearchPaths, wadPath);
-    fs::Disk::openFile(resolvedWadPath) | kdl::and_then([](auto file) {
-      return fs::createImageFileSystem<fs::WadFileSystem>(std::move(file));
-    }) | kdl::transform([&](auto fs) {
-      fs->setMetadata(fs::makeImageFileSystemMetadata(resolvedWadPath));
-      m_wadMountPoints.push_back(mount(rootPath, std::move(fs)));
-    }) | kdl::transform_error([&](auto e) {
-      logger.error() << "Could not load wad file at '" << wadPath << "': " << e.msg;
-    });
+    mountImage(rootPath, resolvedWadPath, openImage<fs::WadFileSystem>)
+      | kdl::transform_error([&](auto e) {
+          logger.error() << "Could not load wad file at '" << wadPath << "': " << e.msg;
+        });
   }
 }
 
-void GameFileSystem::unmountWads()
+Result<void> GameFileSystem::mountImage(
+  const std::filesystem::path& mountPath,
+  const std::filesystem::path& imagePath,
+  const OpenImage& openImage)
 {
-  for (const auto& id : m_wadMountPoints)
+  // Take the stamp before opening the image. If it changes in the meantime, then the
+  // stamp is outdated, and the image is opened again the next time.
+  const auto stamp = fs::Disk::fileStamp(imagePath);
+
+  if (const auto it = m_images.find(imagePath);
+      stamp && it != m_images.end() && it->second->fileStamp() == fs::FileStamp{*stamp})
   {
-    unmount(id);
+    m_virtualFs.mount(mountPath, it->second);
+    return kdl::void_success;
   }
-  m_wadMountPoints.clear();
+
+  return openImage(imagePath) | kdl::transform([&](auto openedImage) {
+           auto image = std::shared_ptr<fs::ImageFileSystemBase>{std::move(openedImage)};
+           image->setMetadata(fs::makeImageFileSystemMetadata(imagePath));
+
+           if (stamp)
+           {
+             image->setFileStamp(*stamp);
+             m_images.insert_or_assign(imagePath, image);
+           }
+
+           m_virtualFs.mount(mountPath, std::move(image));
+         });
+}
+
+void GameFileSystem::removeUnmountedImages()
+{
+  std::erase_if(m_images, kdl::unpack([](const auto&, const auto& image) {
+                  return image.use_count() == 1;
+                }));
 }
 
 } // namespace tb::mdl

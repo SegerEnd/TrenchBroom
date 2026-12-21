@@ -48,7 +48,7 @@ struct VirtualMountPoint
 {
   VirtualMountPointId id;
   std::filesystem::path path;
-  std::unique_ptr<FileSystem> mountedFileSystem;
+  std::shared_ptr<FileSystem> mountedFileSystem;
 };
 
 class VirtualFileSystem : public FileSystem
@@ -57,9 +57,8 @@ private:
   std::vector<VirtualMountPoint> m_mountPoints;
 
   /** Guards m_mountPoints against concurrent writes (mount, unmount) vs. reads
-   * (makeAbsolute, pathInfo, metadata, doFind, doOpenFile) from other threads. This can
-   * occur via GameFileSystem::reloadWads() racing with background material/model loading.
-   * Allocated on the heap because VirtualFileSystem must stay movable.
+   * (makeAbsolute, pathInfo, metadata, doFind, doOpenFile) from other threads. Allocated
+   * on the heap because VirtualFileSystem must stay movable.
    */
   mutable std::unique_ptr<std::shared_mutex> m_mutex =
     std::make_unique<std::shared_mutex>();
@@ -73,9 +72,10 @@ public:
   PathInfo pathInfo(const std::filesystem::path& path) const override;
   const FileSystemMetadata* metadata(
     const std::filesystem::path& path, const std::string& key) const override;
+  std::optional<FileStamp> fileStamp(const std::filesystem::path& path) const override;
 
   VirtualMountPointId mount(
-    const std::filesystem::path& path, std::unique_ptr<FileSystem> fs);
+    const std::filesystem::path& path, std::shared_ptr<FileSystem> fs);
   bool unmount(const VirtualMountPointId& id);
   void unmountAll();
 
@@ -106,6 +106,7 @@ public:
   PathInfo pathInfo(const std::filesystem::path& path) const override;
   const FileSystemMetadata* metadata(
     const std::filesystem::path& path, const std::string& key) const override;
+  std::optional<FileStamp> fileStamp(const std::filesystem::path& path) const override;
 
 private:
   Result<std::vector<std::filesystem::path>> doFind(

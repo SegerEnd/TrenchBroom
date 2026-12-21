@@ -28,9 +28,10 @@
 #include "gl/Resource.h"
 #include "gl/Texture.h"
 #include "gl/TextureResource.h"
+#include "mdl/AssetSources.h"
 #include "mdl/GameConfig.h"
 #include "mdl/LoadImageTexture.h"
-#include "mdl/LoadShaders.h"
+#include "mdl/LoadMipTexture.h"
 #include "mdl/LoadTexture.h"
 #include "mdl/MaterialUtils.h"
 #include "mdl/Palette.h"
@@ -42,11 +43,12 @@
 #include "kd/path_utils.h"
 #include "kd/ranges/as_rvalue_view.h"
 #include "kd/ranges/chunk_by_view.h"
+#include "kd/ranges/contains.h"
 #include "kd/ranges/to.h"
 #include "kd/result.h"
 #include "kd/result_fold.h"
 #include "kd/string_compare.h"
-#include "kd/string_format.h"
+#include "kd/string_compare_natural.h"
 #include "kd/vector_utils.h"
 
 #include <fmt/format.h>
@@ -61,20 +63,6 @@ namespace tb::mdl
 
 namespace
 {
-
-Result<std::optional<Palette>> loadPalette(
-  const fs::FileSystem& fs, const MaterialConfig& materialConfig)
-{
-  if (materialConfig.palette.empty())
-  {
-    return Result<std::optional<Palette>>{std::nullopt};
-  }
-
-  return fs.openFile(materialConfig.palette) | kdl::and_then([&](auto file) {
-           return mdl::loadPalette(*file, materialConfig.palette);
-         })
-         | kdl::transform([](auto palette) { return std::optional{std::move(palette)}; });
-}
 
 bool shouldExclude(
   const std::string& materialName, const std::vector<std::string>& patterns)
@@ -135,8 +123,8 @@ Result<std::filesystem::path> findShaderTexture(
   }
 
   if (
-    kdl::vec_contains(
-      materialConfig.extensions, kdl::str_to_lower(texturePath.extension().string()))
+    kdl::ranges::contains(
+      materialConfig.extensions, kdl::path_to_lower(texturePath.extension()))
     && fs.pathInfo(texturePath) == fs::PathInfo::File)
   {
     return texturePath;
@@ -189,29 +177,31 @@ Result<std::filesystem::path> findShaderTexture(
          | kdl::transform_error([&](auto) { return DefaultTexturePath; });
 }
 
+TextureLoader makeShaderTextureLoader(const std::filesystem::path& path)
+{
+  return [path](const auto& assetSources) {
+    return assetSources.fileSystem().openFile(path) | kdl::and_then([](auto file) {
+             auto reader = file->reader().buffer();
+             return loadImageTexture(reader);
+           });
+  };
+}
+
 Result<gl::Material> loadShaderMaterial(
   const Quake3Shader& shader,
   const fs::FileSystem& fs,
   const MaterialConfig& materialConfig,
-  const gl::CreateTextureResource& createResource)
+  const CreateTextureResource& createResource)
 {
-  return findShaderTexture(shader, fs, materialConfig) | kdl::transform([&](auto path_) {
-           return [&, path = std::move(path_)]() {
-             return fs.openFile(path) | kdl::and_then([&](auto file) {
-                      auto reader = file->reader().buffer();
-                      return loadImageTexture(reader).transform([](auto texture) {
-                        texture.setMask(gl::TextureMask::Off);
-                        return texture;
-                      });
-                    });
-           };
-         })
-         | kdl::transform([&](auto textureLoader) {
+  return findShaderTexture(shader, fs, materialConfig)
+         | kdl::transform([&](const auto& texturePath) {
              const auto prefixLength = kdl::path_length(materialConfig.root);
              auto shaderName =
                getMaterialNameFromPathSuffix(shader.shaderPath, prefixLength);
 
-             auto textureResource = createResource(std::move(textureLoader));
+             auto textureResource = createResource(
+               TextureKey{texturePath, TextureKind::ShaderImage},
+               makeShaderTextureLoader(texturePath));
              auto material =
                gl::Material{std::move(shaderName), std::move(textureResource)};
              material.setSurfaceParms(shader.surfaceParms);
@@ -246,6 +236,15 @@ Result<gl::Material> loadShaderMaterial(
                }
              }
 
+             const auto& alphaFunc =
+               !shader.stages.empty() && shader.stages.front().alphaFunc
+                 ? shader.stages.front().alphaFunc
+                 : shader.qerAlphaFunc;
+             if (alphaFunc)
+             {
+               material.setAlphaFunc(alphaFunc->compare, alphaFunc->threshold);
+             }
+
              return material;
            });
 }
@@ -263,27 +262,28 @@ Result<gl::Texture> findAndLoadTexture(
     });
 }
 
-gl::ResourceLoader<gl::Texture> makeTextureResourceLoader(
+TextureLoader makeTextureLoader(
   const std::filesystem::path& path,
   const std::string& name,
   const std::vector<std::filesystem::path>& extensions,
-  const fs::FileSystem& fs,
-  const std::optional<Palette>& palette)
+  Logger& logger)
 {
-  return [&, path, name, palette]() -> Result<gl::Texture> {
-    return findAndLoadTexture(path, name, extensions, fs, palette)
+  return [&, path, name](const auto& assetSources) -> Result<gl::Texture> {
+    const auto& fs = assetSources.fileSystem();
+    return findAndLoadTexture(path, name, extensions, fs, assetSources.palette())
            | kdl::or_else([&](auto e) -> Result<gl::Texture> {
-               return Error{fmt::format("Could not load texture '{}': {}", path, e.msg)};
+               logger.error() << fmt::format(
+                 "Could not load texture '{}': {}", path, e.msg);
+               return loadDefaultTexture(fs, logger);
              });
   };
 }
 
 Result<gl::Material> loadTextureMaterial(
   const std::filesystem::path& texturePath,
-  const fs::FileSystem& fs,
   const MaterialConfig& materialConfig,
-  const gl::CreateTextureResource& createResource,
-  const std::optional<Palette>& palette)
+  const CreateTextureResource& createResource,
+  Logger& logger)
 {
   const auto prefixLength = kdl::path_length(materialConfig.root);
   const auto pathMatcher = !materialConfig.extensions.empty()
@@ -292,9 +292,21 @@ Result<gl::Material> loadTextureMaterial(
   auto name = getMaterialNameFromPathSuffix(texturePath, prefixLength);
 
   auto textureLoader =
-    makeTextureResourceLoader(texturePath, name, materialConfig.extensions, fs, palette);
-  auto textureResource = createResource(std::move(textureLoader));
-  return gl::Material{std::move(name), std::move(textureResource)};
+    makeTextureLoader(texturePath, name, materialConfig.extensions, logger);
+  auto textureResource = createResource(
+    TextureKey{texturePath, TextureKind::MaterialTexture}, std::move(textureLoader));
+
+  // For the classic id-tech miptex formats, the `{`-prefixed fence-texture naming
+  // convention is known from the name alone, so the alpha-test decision can be set here
+  // rather than waiting for the (lazily loaded) texture to become ready.
+  const auto isMasked = isMipTexture(texturePath) && isMaskedTextureName(name);
+
+  auto material = gl::Material{std::move(name), std::move(textureResource)};
+  if (isMasked)
+  {
+    material.setAlphaFunc(gl::MaterialAlphaFunc::Compare::GreaterEqual, 0.5f);
+  }
+  return material;
 }
 
 std::string materialCollectionName(
@@ -331,11 +343,12 @@ std::string materialCollectionName(
 std::vector<gl::MaterialCollection> groupMaterialsIntoCollections(
   std::vector<gl::Material> materials)
 {
-  materials = kdl::vec_sort(std::move(materials), [&](const auto& lhs, const auto& rhs) {
-    return lhs.collectionName() < rhs.collectionName()   ? true
-           : lhs.collectionName() > rhs.collectionName() ? false
-                                                         : lhs.name() < rhs.name();
-  });
+  // Natural comparison folds case and skips whitespace, so distinct names such as
+  // "base 1.wad" and "base1.wad" can compare equal. string_less_natural breaks such
+  // ties by exact name, which keeps equal collection names adjacent. Otherwise, the
+  // chunk_by below could split one collection into several.
+  std::ranges::sort(
+    materials, kdl::ci::string_less_natural{}, &gl::Material::collectionName);
 
   return materials | kdl::views::chunk_by([&](const auto& lhs, const auto& rhs) {
            return lhs.collectionName() == rhs.collectionName();
@@ -364,21 +377,18 @@ std::vector<gl::MaterialCollection> groupMaterialsIntoCollections(
 
 
 Result<gl::Material> loadMaterial(
-  const fs::FileSystem& fs,
-  const MaterialConfig& materialConfig,
+  const AssetSources& assetSources,
   const std::filesystem::path& materialPath,
-  const gl::CreateTextureResource& createResource,
-  const std::vector<Quake3Shader>& shaders,
-  const std::optional<Palette>& palette)
+  const CreateTextureResource& createResource,
+  Logger& logger)
 {
-  const auto materialPathStem = kdl::path_remove_extension(materialPath);
-  const auto iShader = std::ranges::find_if(
-    shaders, [&](const auto& shader) { return shader.shaderPath == materialPathStem; });
+  const auto& fs = assetSources.fileSystem();
+  const auto& materialConfig = assetSources.materialConfig();
+  const auto* shader = assetSources.findShader(materialPath);
 
-  return (iShader != shaders.end()
-            ? loadShaderMaterial(*iShader, fs, materialConfig, createResource)
-            : loadTextureMaterial(
-                materialPath, fs, materialConfig, createResource, palette))
+  return (shader
+            ? loadShaderMaterial(*shader, fs, materialConfig, createResource)
+            : loadTextureMaterial(materialPath, materialConfig, createResource, logger))
          | kdl::transform([&](auto material) {
              fs.makeAbsolute(materialPath)
                | kdl::transform([&](auto absPath) { material.setAbsolutePath(absPath); })
@@ -391,35 +401,29 @@ Result<gl::Material> loadMaterial(
 }
 
 Result<std::vector<gl::MaterialCollection>> loadMaterialCollections(
-  const fs::FileSystem& fs,
-  const MaterialConfig& materialConfig,
-  const gl::CreateTextureResource& createResource,
-  kdl::task_manager& taskManager,
+  const GameAssetSources& assetSources,
+  const CreateTextureResource& createResource,
   Logger& logger)
 {
-  return loadShaders(fs, materialConfig, taskManager, logger)
-         | kdl::transform([&](auto shaders) {
-             return shaders | std::views::filter([&](const auto& shader) {
-                      return kdl::path_has_prefix(shader.shaderPath, materialConfig.root);
+  const auto& fs = assetSources.fileSystem();
+  const auto& materialConfig = assetSources.materialConfig();
+
+  auto materialShaders =
+    assetSources.shaders() | std::views::filter([&](const auto& shader) {
+      return kdl::path_has_prefix(shader.shaderPath, materialConfig.root);
+    })
+    | kdl::ranges::to<std::vector>();
+
+  const auto materialAssetSources = GameAssetSources{
+    fs, materialConfig, assetSources.palette(), std::move(materialShaders)};
+
+  return findAllMaterialPaths(fs, materialConfig, materialAssetSources.shaders())
+         | kdl::and_then([&](const auto& materialPaths) {
+             return materialPaths | std::views::transform([&](const auto& materialPath) {
+                      return loadMaterial(
+                        materialAssetSources, materialPath, createResource, logger);
                     })
-                    | kdl::views::as_rvalue | kdl::ranges::to<std::vector>();
-           })
-         | kdl::join(loadPalette(fs, materialConfig))
-         | kdl::and_then([&](auto shaders, auto palette) {
-             return findAllMaterialPaths(fs, materialConfig, shaders)
-                    | kdl::and_then([&](const auto& materialPaths) {
-                        return materialPaths
-                               | std::views::transform([&](const auto& materialPath) {
-                                   return loadMaterial(
-                                     fs,
-                                     materialConfig,
-                                     materialPath,
-                                     createResource,
-                                     shaders,
-                                     palette);
-                                 })
-                               | kdl::fold;
-                      });
+                    | kdl::fold;
            })
          | kdl::transform([&](auto materials) {
              return groupMaterialsIntoCollections(std::move(materials));

@@ -3,19 +3,27 @@ on:
   workflow_call:
 
 permissions:
-  packages: write
   contents: write
   actions: write
+  packages: write
 
 jobs:
   linux:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        tb-build-type: [release, sanitize]
+
     env:
       TB_PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       TB_LINUX_CONTAINER_IMAGE: tb-linux-ci:ubuntu22-gcc13
-      TB_BUILD_TYPE: release
+      TB_BUILD_TYPE: ${{ matrix.tb-build-type }}
       TB_ARCH: default-arch
       TB_ENABLE_LTO: ${{ startsWith(github.ref, 'refs/tags/') && '1' || '0' }}
+      TB_ENABLE_STDLIB_HARDENING: ${{ startsWith(github.ref, 'refs/tags/') && '0' || '1' }}
+      TB_ENABLE_ASAN: ${{ matrix.tb-build-type == 'sanitize' && '1' || '0' }}
+      TB_ENABLE_UBSAN: ${{ matrix.tb-build-type == 'sanitize' && '1' || '0' }}
 
     steps:
       - name: Checkout code
@@ -36,8 +44,21 @@ jobs:
           build-type: ${{ env.TB_BUILD_TYPE }}
           arch: ${{ env.TB_ARCH }}
 
-      - name: Build container image
-        run: docker build -f docker/Dockerfile.build-linux -t "${{ env.TB_LINUX_CONTAINER_IMAGE }}" .
+      - name: Pull or build container image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TB_LINUX_CONTAINER_IMAGE_HASH: ${{ hashFiles('docker/**') }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tb-linux-ci:${TB_LINUX_CONTAINER_IMAGE_HASH}"
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          if ! docker pull "${image}"; then
+            docker build -f docker/Dockerfile.build-linux \
+              --build-arg UBUNTU_MIRROR=http://azure.archive.ubuntu.com/ubuntu \
+              --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+              -t "${image}" .
+            docker push "${image}" || echo "::warning::Could not publish ${image}, later runs will build it again"
+          fi
+          docker tag "${image}" "${{ env.TB_LINUX_CONTAINER_IMAGE }}"
 
       - name: Initialize ccache
         run: |
@@ -67,6 +88,9 @@ jobs:
             -e CC=gcc-13 \
             -e CXX=g++-13 \
             -e TB_ENABLE_LTO="${{ env.TB_ENABLE_LTO }}" \
+            -e TB_ENABLE_STDLIB_HARDENING="${{ env.TB_ENABLE_STDLIB_HARDENING }}" \
+            -e TB_ENABLE_ASAN="${{ env.TB_ENABLE_ASAN }}" \
+            -e TB_ENABLE_UBSAN="${{ env.TB_ENABLE_UBSAN }}" \
             -v "${{ github.workspace }}:${{ github.workspace }}" \
             -v "${QT_ROOT_DIR}:${QT_ROOT_DIR}:ro" \
             -w "${{ github.workspace }}" \
@@ -97,6 +121,7 @@ jobs:
 
       - name: Upload artifacts
         uses: ./.github/actions/upload-artifacts
+        if: ${{ matrix.tb-build-type != 'sanitize' }}
         with:
           name: ubuntu-24.04
           path: |
@@ -105,7 +130,7 @@ jobs:
 
       - name: Release
         uses: ./.github/actions/create-draft-release
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ startsWith(github.ref, 'refs/tags/') && matrix.tb-build-type != 'sanitize' }}
         with:
           files: |
             cmakebuild/*.zip
@@ -113,12 +138,40 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Each tag gets its own folder. latest is a symlink to the folder of the latest release,
+      # GitHub Pages serves it like the folder itself.
       - name: Upload compiled manual
-        uses: peaceiris/actions-gh-pages@v3
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
-        with:
-          deploy_key: ${{ secrets.ACTIONS_DEPLOY_KEY }}
-          external_repository: TrenchBroom/manual
-          publish_branch: gh-pages
-          publish_dir: ./cmakebuild/app/TrenchBroom/gen-manual
-          destination_dir: latest
+        if: ${{ startsWith(github.ref, 'refs/tags/') && matrix.tb-build-type != 'sanitize' }}
+        env:
+          DEPLOY_KEY: ${{ secrets.ACTIONS_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ssh_dir="${RUNNER_TEMP}/manual-ssh"
+          mkdir -p "${ssh_dir}"
+          printf '%s\n' "${DEPLOY_KEY}" > "${ssh_dir}/key"
+          chmod 600 "${ssh_dir}/key"
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "${ssh_dir}/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i ${ssh_dir}/key -o IdentitiesOnly=yes -o UserKnownHostsFile=${ssh_dir}/known_hosts"
+
+          site="${RUNNER_TEMP}/manual"
+          git clone --depth 1 --branch gh-pages git@github.com:TrenchBroom/manual.git "${site}"
+          rm -rf "${site:?}/${TAG}"
+          cp -R cmakebuild/app/TrenchBroom/gen-manual "${site}/${TAG}"
+          # Release candidates don't change latest.
+          if [[ "${TAG}" =~ ^v[0-9]{4}\.[0-9]+$ ]]; then
+            rm -rf "${site}/latest"
+            ln -s "${TAG}" "${site}/latest"
+          fi
+
+          cd "${site}"
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The manual of ${TAG} is already up to date."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "deploy: ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
+          git push origin gh-pages

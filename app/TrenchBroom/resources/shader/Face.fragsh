@@ -21,7 +21,6 @@
 
 uniform float Brightness;
 uniform float Alpha;
-uniform bool EnableMasked;
 uniform bool ApplyMaterial;
 uniform sampler2D Material;
 uniform bool ApplyTinting;
@@ -47,15 +46,25 @@ varying vec4 faceColor;
 varying vec3 viewVector;
 
 float grid(
-  vec3 coords, vec3 normal, float gridSize, float minGridSize, float lineWidthFactor);
+  vec3 coords,
+  vec3 normal,
+  float gridSize,
+  vec3 minGridSize,
+  float minorGridSizeFactor,
+  vec3 lineWidthFactor);
 float gridAtCoords(
-  vec2 baseCoords, float gridSize, float minGridSize, float lineWidthFactor);
+  vec2 baseCoords,
+  float gridSize,
+  vec2 minGridSize,
+  float minorGridSizeFactor,
+  vec2 lineWidthFactor);
 vec3 computeLighting(vec3 position, vec3 normal);
 vec3 skyColor(vec3 viewVector);
 vec3 shadeWithLight(vec3 materialColor, vec3 light);
 vec3 applySoftMapBoundsTint(vec3 inputFragColor, vec3 worldCoords);
 vec3 adaptiveGridColor(vec3 background);
 float texturedGridAlpha(float alpha);
+bool passesAlphaFunc(float alpha);
 
 void main()
 {
@@ -68,11 +77,10 @@ void main()
     gl_FragColor = faceColor;
   }
 
-  // Assume alpha masked or opaque.
-  // TODO: Make this optional if we gain support for translucent textures
+  // Discard fully-cutout pixels for alpha-tested (masked) materials.
   // A sky face doesn't show its material at all, so a masked texel of it must not punch a
   // hole in the sky.
-  if (EnableMasked && !ApplySky && gl_FragColor.a < 0.5)
+  if (!ApplySky && !passesAlphaFunc(gl_FragColor.a))
   {
     discard;
   }
@@ -107,12 +115,17 @@ void main()
   else
   {
     gl_FragColor = vec4(vec3(Brightness / 2.0 * gl_FragColor), gl_FragColor.a);
-    gl_FragColor = clamp(2.0 * gl_FragColor, 0.0, 1.0);
+    gl_FragColor = vec4(clamp(2.0 * gl_FragColor.rgb, 0.0, 1.0), gl_FragColor.a);
   }
-  // the sky stands for the open air behind the map, so it is opaque however its material
+
+  // Preserve the texture's real alpha (needed for translucent materials) rather than
+  // overwriting it -- opaque/alpha-tested materials always have alpha 1.0 at this point,
+  // so this is a no-op for them. Alpha is still the whole-object fade used for X-ray/
+  // hidden-brush preview.
+  // The sky stands for the open air behind the map, so it is opaque however its material
   // is tagged: a game which marks its sky as transparent would otherwise blend it with
-  // the background and wash it out
-  gl_FragColor.a = ApplySky ? 1.0 : Alpha;
+  // the background and wash it out.
+  gl_FragColor.a = ApplySky ? 1.0 : gl_FragColor.a * Alpha;
 
   if (GrayScale)
   {
@@ -164,35 +177,48 @@ void main()
   if (RenderGrid && GridAlpha > 0.0 && !ApplySky)
   {
     vec3 coords = modelCoordinates.xyz;
+    vec3 dx = dFdx(coords);
+    vec3 dy = dFdy(coords);
 
-    // get the maximum distance in world space between this and the neighbouring fragments
-    float maxWorldSpaceChange = max(length(dFdx(coords)), length(dFdy(coords)));
+    // the world size of a screen pixel measured across the grid lines of each world axis,
+    // i.e. the length of the screen space gradient of that coordinate
+    vec3 pixelSize = sqrt(dx * dx + dy * dy);
 
     // apply the Nyquist theorem to get the smallest grid size that would make sense to
     // render for this fragment
-    float minGridSize = 2.0 * maxWorldSpaceChange;
+    vec3 minGridSize = 2.0 * pixelSize;
+
+    // fade out the minor grids long before they would alias so they don't clutter the
+    // view; the major grids only fade out to prevent aliasing
+    float minorGridSizeFactor = 4.0;
 
     // The line width is the smaller of two factors:
-    //  - a screen-relative width (4.0 * maxWorldSpaceChange, the world size of a screen
-    //    pixel) that keeps a constant apparent width up close, so lines don't get thicker
-    //    as the camera approaches (mirrors the 2D grid's 1/CameraZoom, see
-    //    Grid2D.fragsh);
+    //  - a screen-relative width (4.0 * pixelSize) that keeps a constant apparent width
+    //    up close, so lines don't get thicker as the camera approaches (mirrors the 2D
+    //    grid's 1/CameraZoom, see Grid2D.fragsh);
     //  - a fixed world-space width (1.0) that shrinks in screen space with distance, so
     //    far-away lines thin out to sub-pixel instead of cluttering the view.
     // Taking the min caps the width at the constant-apparent value while restoring the
     // distance-based thinning: lines never get thicker than the close-up width.
-    float lineWidthFactor = min(4.0 * maxWorldSpaceChange, 1.0);
+    vec3 lineWidthFactor = min(4.0 * pixelSize, 1.0);
 
-    float gridValue =
-      grid(coords, modelNormal.xyz, GridSize, minGridSize, lineWidthFactor);
+    float gridValue = grid(
+      coords,
+      modelNormal.xyz,
+      GridSize,
+      minGridSize,
+      minorGridSizeFactor,
+      lineWidthFactor);
 
-    // Fade the grid out with distance so distant lines don't pile up into visual noise.
+    // Fade the grid with distance so distant lines don't pile up into visual noise.
     // Ramp the opacity down over the fragment's distance from the camera, in world units.
     // Lowering fadeEnd (or fadeStart) makes the lines fade out quicker with distance.
     float cameraDistance = length(viewVector);
     float fadeStart = 512.0; // full opacity closer than this
-    float fadeEnd = 1024.0;  // fully faded beyond this
-    float distanceFade = 1.0 - smoothstep(fadeStart, fadeEnd, cameraDistance);
+    float fadeEnd = 1024.0;  // farOpacity beyond this
+    float farOpacity = 0.5;  // keeps the grid visible across large maps
+    float distanceFade =
+      mix(1.0, farOpacity, smoothstep(fadeStart, fadeEnd, cameraDistance));
     gridValue *= distanceFade;
 
     // Base the light/dark choice on a coarse mip of the texture rather than the
@@ -230,8 +256,9 @@ void main()
         modelCoordinates.xyz,
         modelNormal.xyz,
         LuxelSize,
-        2.0 * worldChange,
-        min(4.0 * worldChange, 1.0));
+        vec3(2.0 * worldChange),
+        1.0,
+        vec3(min(4.0 * worldChange, 1.0)));
     }
     else
     {
@@ -248,11 +275,15 @@ void main()
       // the number of texels this face puts in a world unit.
       float texelsPerUnit = texelChange / max(worldChange, 0.000001);
       luxelValue = gridAtCoords(
-        coords, LuxelSize, 2.0 * texelChange, min(4.0 * texelChange, texelsPerUnit));
+        coords,
+        LuxelSize,
+        vec2(2.0 * texelChange),
+        1.0,
+        vec2(min(4.0 * texelChange, texelsPerUnit)));
     }
 
-    // fade the grid out with distance, as the world grid does, so that distant faces
-    // don't turn into a solid wash of grid lines
+    // fade the grid out with distance, so that distant faces don't turn into a solid wash
+    // of grid lines
     float cameraDistance = length(viewVector);
     luxelValue *= 1.0 - smoothstep(512.0, 1024.0, cameraDistance);
 

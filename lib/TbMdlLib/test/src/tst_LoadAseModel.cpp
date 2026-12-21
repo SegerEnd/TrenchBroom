@@ -23,7 +23,9 @@
 #include "fs/Reader.h"
 #include "fs/VirtualFileSystem.h"
 #include "gl/Material.h"
+#include "mdl/AssetSources.h"
 #include "mdl/CatchConfig.h"
+#include "mdl/CreateTextureResource.h"
 #include "mdl/EntityModel.h"
 #include "mdl/GameConfig.h"
 #include "mdl/LoadAseModel.h"
@@ -68,16 +70,16 @@ TEST_CASE("loadAseModel")
     const auto basePath = getFixtureRoot() / "test/mdl/LoadAseModel/wedge_with_shader";
     fs.mount("", std::make_unique<fs::DiskFileSystem>(basePath));
 
-    const auto shaders =
-      loadShaders(fs, materialConfig, taskManager, logger) | kdl::value();
+    const auto assetSources = GameAssetSources{
+      fs,
+      materialConfig,
+      std::nullopt,
+      loadShaders(fs, materialConfig, taskManager, logger) | kdl::value()};
 
-    const auto createResource = [](auto resourceLoader) {
-      return gl::createResourceSync(std::move(resourceLoader));
-    };
+    const auto createResource = createTextureResourceSync(assetSources);
 
     const auto loadMaterial = [&](const auto& materialPath) {
-      return mdl::loadMaterial(
-               fs, materialConfig, materialPath, createResource, shaders, std::nullopt)
+      return mdl::loadMaterial(assetSources, materialPath, createResource, logger)
              | kdl::or_else(makeReadMaterialErrorHandler(fs, logger)) | kdl::value();
     };
 
@@ -109,16 +111,16 @@ TEST_CASE("loadAseModel")
       getFixtureRoot() / "test/mdl/LoadAseModel/fallback_to_materialname";
     fs.mount("", std::make_unique<fs::DiskFileSystem>(basePath));
 
-    const auto shaders =
-      loadShaders(fs, materialConfig, taskManager, logger) | kdl::value();
+    const auto assetSources = GameAssetSources{
+      fs,
+      materialConfig,
+      std::nullopt,
+      loadShaders(fs, materialConfig, taskManager, logger) | kdl::value()};
 
-    const auto createResource = [](auto resourceLoader) {
-      return gl::createResourceSync(std::move(resourceLoader));
-    };
+    const auto createResource = createTextureResourceSync(assetSources);
 
     const auto loadMaterial = [&](const auto& materialPath) {
-      return mdl::loadMaterial(
-               fs, materialConfig, materialPath, createResource, shaders, std::nullopt)
+      return mdl::loadMaterial(assetSources, materialPath, createResource, logger)
              | kdl::or_else(makeReadMaterialErrorHandler(fs, logger)) | kdl::value();
     };
 
@@ -139,16 +141,16 @@ TEST_CASE("loadAseModel")
       getFixtureRoot() / "test/mdl/LoadAseModel/load_default_material";
     fs.mount("", std::make_unique<fs::DiskFileSystem>(basePath));
 
-    const auto shaders =
-      loadShaders(fs, materialConfig, taskManager, logger) | kdl::value();
+    const auto assetSources = GameAssetSources{
+      fs,
+      materialConfig,
+      std::nullopt,
+      loadShaders(fs, materialConfig, taskManager, logger) | kdl::value()};
 
-    const auto createResource = [](auto resourceLoader) {
-      return gl::createResourceSync(std::move(resourceLoader));
-    };
+    const auto createResource = createTextureResourceSync(assetSources);
 
     const auto loadMaterial = [&](const auto& materialPath) {
-      return mdl::loadMaterial(
-               fs, materialConfig, materialPath, createResource, shaders, std::nullopt)
+      return mdl::loadMaterial(assetSources, materialPath, createResource, logger)
              | kdl::or_else(makeReadMaterialErrorHandler(fs, logger)) | kdl::value();
     };
 
@@ -179,21 +181,16 @@ TEST_CASE("loadAseModel")
       const auto basePath = getFixtureRoot() / "test/mdl/LoadAseModel/steelstorm_player";
       regressionFs.mount("", std::make_unique<fs::DiskFileSystem>(basePath));
 
-      const auto shaders =
-        loadShaders(regressionFs, materialConfig, taskManager, logger) | kdl::value();
+      const auto assetSources = GameAssetSources{
+        regressionFs,
+        materialConfig,
+        std::nullopt,
+        loadShaders(regressionFs, materialConfig, taskManager, logger) | kdl::value()};
 
-      const auto createResource = [](auto resourceLoader) {
-        return gl::createResourceSync(std::move(resourceLoader));
-      };
+      const auto createResource = createTextureResourceSync(assetSources);
 
       const auto loadMaterial = [&](const auto& materialPath) {
-        return mdl::loadMaterial(
-                 regressionFs,
-                 materialConfig,
-                 materialPath,
-                 createResource,
-                 shaders,
-                 std::nullopt)
+        return mdl::loadMaterial(assetSources, materialPath, createResource, logger)
                | kdl::or_else(makeReadMaterialErrorHandler(regressionFs, logger))
                | kdl::value();
       };
@@ -209,21 +206,16 @@ TEST_CASE("loadAseModel")
       const auto basePath = getFixtureRoot() / "test/mdl/LoadAseModel/no_scene_directive";
       regressionFs.mount("", std::make_unique<fs::DiskFileSystem>(basePath));
 
-      const auto shaders =
-        loadShaders(regressionFs, materialConfig, taskManager, logger) | kdl::value();
+      const auto assetSources = GameAssetSources{
+        regressionFs,
+        materialConfig,
+        std::nullopt,
+        loadShaders(regressionFs, materialConfig, taskManager, logger) | kdl::value()};
 
-      const auto createResource = [](auto resourceLoader) {
-        return gl::createResourceSync(std::move(resourceLoader));
-      };
+      const auto createResource = createTextureResourceSync(assetSources);
 
       const auto loadMaterial = [&](const auto& materialPath) {
-        return mdl::loadMaterial(
-                 regressionFs,
-                 materialConfig,
-                 materialPath,
-                 createResource,
-                 shaders,
-                 std::nullopt)
+        return mdl::loadMaterial(assetSources, materialPath, createResource, logger)
                | kdl::or_else(makeReadMaterialErrorHandler(regressionFs, logger))
                | kdl::value();
       };
@@ -240,21 +232,16 @@ TEST_CASE("loadAseModel")
         getFixtureRoot() / "test/mdl/LoadAseModel/index_out_of_bounds";
       regressionFs.mount("", std::make_unique<fs::DiskFileSystem>(basePath));
 
-      const auto shaders =
-        loadShaders(regressionFs, materialConfig, taskManager, logger) | kdl::value();
+      const auto assetSources = GameAssetSources{
+        regressionFs,
+        materialConfig,
+        std::nullopt,
+        loadShaders(regressionFs, materialConfig, taskManager, logger) | kdl::value()};
 
-      const auto createResource = [](auto resourceLoader) {
-        return gl::createResourceSync(std::move(resourceLoader));
-      };
+      const auto createResource = createTextureResourceSync(assetSources);
 
       const auto loadMaterial = [&](const auto& materialPath) {
-        return mdl::loadMaterial(
-                 regressionFs,
-                 materialConfig,
-                 materialPath,
-                 createResource,
-                 shaders,
-                 std::nullopt)
+        return mdl::loadMaterial(assetSources, materialPath, createResource, logger)
                | kdl::or_else(makeReadMaterialErrorHandler(regressionFs, logger))
                | kdl::value();
       };

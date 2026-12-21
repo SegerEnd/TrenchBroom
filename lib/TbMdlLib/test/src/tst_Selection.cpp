@@ -32,10 +32,12 @@
 #include "mdl/Map_Selection.h"
 #include "mdl/PatchNode.h"
 #include "mdl/Selection.h"
+#include "mdl/SelectionChange.h"
 #include "mdl/TestUtils.h"
 #include "mdl/WorldNode.h"
 
 #include "kd/result.h"
+#include "kd/vector_utils.h"
 
 #include <ostream>
 #include <vector>
@@ -97,32 +99,36 @@ TEST_CASE("Selection")
   auto& worldNode = map.worldNode();
   auto brushBuilder = BrushBuilder{worldNode.mapFormat(), map.worldBounds()};
 
-  auto* outerGroupNode = new GroupNode{Group{"outer"}};
-  auto* innerGroupNode = new GroupNode{Group{"inner"}};
+  auto outerGroupNodePtr = std::make_unique<GroupNode>(Group{"outer"});
+  auto* outerGroupNode = outerGroupNodePtr.get();
+  auto* innerGroupNode =
+    &outerGroupNode->addChild(std::make_unique<GroupNode>(Group{"inner"}));
 
-  auto* entityNode = new EntityNode{{}};
-  auto* brushNode =
+  auto entityNodePtr = std::make_unique<EntityNode>(Entity{});
+  auto* entityNode = entityNodePtr.get();
+  auto* brushNode = &outerGroupNode->addChild(
     brushBuilder.createCube(64.0, "material")
       .transform([](auto brush) { return std::make_unique<BrushNode>(std::move(brush)); })
-      .value()
-      .release();
+      .value());
 
   // clang-format off
-  auto* patchNode = new PatchNode{BezierPatch{3, 3, {
+  auto* patchNode = &innerGroupNode->addChild(std::make_unique<PatchNode>(BezierPatch{3, 3, {
     {0, 0, 0}, {1, 0, 1}, {2, 0, 0},
     {0, 1, 1}, {1, 1, 2}, {2, 1, 1},
-    {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}};
+    {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}));
   // clang-format on
 
-  auto* brushEntityNode = new EntityNode{{}};
-  auto* entityBrushNode =
+  auto brushEntityNodePtr = std::make_unique<EntityNode>(Entity{});
+  auto* brushEntityNode = brushEntityNodePtr.get();
+  auto* entityBrushNode = &brushEntityNode->addChild(
     brushBuilder.createCube(64.0, "material")
       .transform([](auto brush) { return std::make_unique<BrushNode>(std::move(brush)); })
-      .value()
-      .release();
+      .value());
 
-  auto* otherGroupNode = new GroupNode{Group{"other"}};
-  auto* groupedEntityNode = new EntityNode{{}};
+  auto otherGroupNodePtr = std::make_unique<GroupNode>(Group{"other"});
+  auto* otherGroupNode = otherGroupNodePtr.get();
+  auto* groupedEntityNode =
+    &otherGroupNode->addChild(std::make_unique<EntityNode>(Entity{}));
 
   /*
    worldNode
@@ -137,15 +143,14 @@ TEST_CASE("Selection")
        groupedEntityNode
   */
 
-  innerGroupNode->addChildren({patchNode});
-  outerGroupNode->addChildren({innerGroupNode, brushNode});
-  brushEntityNode->addChildren({entityBrushNode});
-  otherGroupNode->addChildren({groupedEntityNode});
-
   addNodes(
     map,
-    {{&parentForNodes(map),
-      {outerGroupNode, entityNode, brushEntityNode, otherGroupNode}}});
+    parentForNodes(map),
+    kdl::vec_from<std::unique_ptr<Node>>(
+      std::move(outerGroupNodePtr),
+      std::move(entityNodePtr),
+      std::move(brushEntityNodePtr),
+      std::move(otherGroupNodePtr)));
 
   const auto selectItem = [&](const auto selectionItem) {
     switch (selectionItem)
@@ -166,7 +171,7 @@ TEST_CASE("Selection")
       selectNodes(map, {patchNode});
       break;
     case SelectionItem::brushFace:
-      selectBrushFaces(map, {{brushNode, 0}});
+      selectBrushFaces(map, {{*brushNode, 0}});
       break;
     }
   };
@@ -177,6 +182,38 @@ TEST_CASE("Selection")
       selectItem(selectionItem);
     }
   };
+
+  SECTION("update")
+  {
+    auto selection = Selection{map};
+    selection.update(SelectionChange{
+      .selectedNodes =
+        {outerGroupNode, entityNode, brushNode, patchNode, brushEntityNode},
+      .deselectedNodes = {},
+      .selectedBrushFaces =
+        {{*brushNode, 0},
+         {*brushNode, 1},
+         {*brushNode, 2},
+         {*brushNode, 3},
+         {*brushNode, 4},
+         {*brushNode, 5}},
+      .deselectedBrushFaces = {},
+    });
+
+    // deselecting keeps the remaining nodes and faces in the order they were selected
+    selection.update(SelectionChange{
+      .selectedNodes = {},
+      .deselectedNodes = {brushEntityNode, entityNode},
+      .selectedBrushFaces = {},
+      .deselectedBrushFaces = {{*brushNode, 4}, {*brushNode, 1}},
+    });
+
+    CHECK(selection.nodes == std::vector<Node*>{outerGroupNode, brushNode, patchNode});
+    CHECK(
+      selection.brushFaces
+      == std::vector<BrushFaceHandle>{
+        {*brushNode, 0}, {*brushNode, 2}, {*brushNode, 3}, {*brushNode, 5}});
+  }
 
   SECTION("hasAny")
   {
@@ -453,7 +490,7 @@ TEST_CASE("Selection")
 
     SECTION("face selected")
     {
-      selectBrushFaces(map, {{brushNode, 0}});
+      selectBrushFaces(map, {{*brushNode, 0}});
       CHECK_THAT(
         map.selection().allEntities(),
         UnorderedEquals(std::vector<EntityNodeBase*>{&worldNode}));
@@ -507,7 +544,7 @@ TEST_CASE("Selection")
 
     SECTION("face selected")
     {
-      selectBrushFaces(map, {{brushNode, 0}});
+      selectBrushFaces(map, {{*brushNode, 0}});
       CHECK_THAT(
         map.selection().allBrushes(), UnorderedEquals(std::vector<BrushNode*>{}));
     }
@@ -517,10 +554,10 @@ TEST_CASE("Selection")
   {
     SECTION("face selected")
     {
-      selectBrushFaces(map, {{brushNode, 0}});
+      selectBrushFaces(map, {{*brushNode, 0}});
       CHECK(
         map.selection().allBrushFaces()
-        == std::vector<BrushFaceHandle>{BrushFaceHandle{brushNode, 0}});
+        == std::vector<BrushFaceHandle>{BrushFaceHandle{*brushNode, 0}});
     }
 
     SECTION("brush selected")

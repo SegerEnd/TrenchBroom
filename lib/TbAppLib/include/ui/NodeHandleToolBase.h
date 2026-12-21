@@ -44,6 +44,7 @@
 #include "ui/Tool.h"
 
 #include "kd/contracts.h"
+#include "kd/ranges/contains.h"
 #include "kd/ranges/to.h"
 #include "kd/set_temp.h"
 #include "kd/string_utils.h"
@@ -52,6 +53,7 @@
 #include "vm/vec.h"
 #include "vm/vec_io.h" // IWYU pragma: keep
 
+#include <iterator>
 #include <ranges>
 #include <string>
 #include <type_traits>
@@ -96,7 +98,6 @@ private:
 
 protected:
   typename HandleType::Position m_dragHandlePosition;
-  bool m_dragging = false;
 
 protected:
   explicit NodeHandleToolBase(MapDocument& document)
@@ -123,7 +124,7 @@ public:
   {
     const auto hasHandle = [&](const auto* node) {
       const auto nodeHandles = SomeHandleType::getHandles(*node);
-      return std::ranges::find(nodeHandles, handle) != nodeHandles.end();
+      return kdl::ranges::contains(nodeHandles, handle);
     };
 
     auto result =
@@ -138,7 +139,7 @@ public:
 
     const auto hasHandle = [&](const auto* node, const auto& handle) {
       const auto nodeHandles = SomeHandleType::getHandles(*node);
-      return std::ranges::find(nodeHandles, handle) != nodeHandles.end();
+      return kdl::ranges::contains(nodeHandles, handle);
     };
 
     const auto hasAnyHandle = [&](const auto* node) {
@@ -185,42 +186,24 @@ public:
   }
 
 public: // Handle selection
-  bool select(const std::vector<mdl::Hit>& hits, const bool addToSelection)
+  bool select(const mdl::Hit& hit, const bool addToSelection)
   {
-    contract_pre(!hits.empty());
-
-    if (const auto& firstHit = hits.front(); firstHit.hasType(HandleType::HandleHitType))
+    if (hit.hasType(HandleType::HandleHitType))
     {
       if (!addToSelection)
       {
         handleManager().template deselectAllHandles<HandleType>();
       }
 
-      // Count the number of hit handles which are selected already.
-      size_t selected = 0u;
-      for (const auto& hit : hits)
+      const auto& handle = hit.target<const HandleType&>();
+      if (!handleManager().template isHandleSelected<HandleType>(handle))
       {
-        if (handleManager().template isHandleSelected<HandleType>(
-              hit.target<HandleType>()))
-        {
-          ++selected;
-        }
-      }
-
-      if (selected < hits.size())
-      {
-        for (const auto& hit : hits)
-        {
-          handleManager().template selectHandle<HandleType>(hit.target<HandleType>());
-        }
+        handleManager().template selectHandle<HandleType>(handle);
       }
       else if (addToSelection)
       {
         // The user meant to deselect a selected handle.
-        for (const auto& hit : hits)
-        {
-          handleManager().template deselectHandle<HandleType>(hit.target<HandleType>());
-        }
+        handleManager().template deselectHandle<HandleType>(handle);
       }
     }
     refreshViews();
@@ -302,7 +285,6 @@ public: // performing moves
     m_document.map().startTransaction(actionName(), mdl::TransactionScope::LongRunning);
 
     m_dragHandlePosition = getHandlePosition(hits.front());
-    m_dragging = true;
     ++m_ignoreChangeNotifications;
     return true;
   }
@@ -312,14 +294,12 @@ public: // performing moves
   virtual void endMove()
   {
     m_document.map().commitTransaction();
-    m_dragging = false;
     --m_ignoreChangeNotifications;
   }
 
   virtual void cancelMove()
   {
     m_document.map().cancelTransaction();
-    m_dragging = false;
     --m_ignoreChangeNotifications;
   }
 

@@ -25,10 +25,13 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
+#include <QRandomGenerator>
+#include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QToolButton>
 
+#include "mdl/RockFormation.h"
 #include "ui/BitmapButton.h"
 #include "ui/DrawShapeToolExtension.h"
 #include "ui/DrawShapeToolExtensionKind.h"
@@ -39,6 +42,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <ranges>
 
 namespace tb::ui
@@ -48,6 +52,42 @@ namespace
 {
 
 using StairDirection = DrawShapeToolParameters::StairDirection;
+using RockType = mdl::RockType;
+
+QString rockTypeName(const RockType type)
+{
+  switch (type)
+  {
+  case RockType::Boulder:
+    return QObject::tr("Boulder");
+  case RockType::Shelf:
+    return QObject::tr("Shelf");
+  case RockType::Strata:
+    return QObject::tr("Strata");
+  case RockType::Crag:
+    return QObject::tr("Crag");
+  case RockType::Crystal:
+    return QObject::tr("Crystal");
+  case RockType::Columns:
+    return QObject::tr("Columns");
+  case RockType::Basalt:
+    return QObject::tr("Basalt");
+  case RockType::Cluster:
+    return QObject::tr("Cluster");
+  }
+
+  return {};
+}
+
+size_t rockTypeToIndex(const RockType type)
+{
+  return size_t(std::ranges::find(mdl::RockTypes, type) - mdl::RockTypes.begin());
+}
+
+constexpr RockType indexToRockType(const size_t index)
+{
+  return mdl::RockTypes[std::min(index, mdl::RockTypes.size() - 1u)];
+}
 
 size_t stairDirectionToIndex(const StairDirection direction)
 {
@@ -66,9 +106,9 @@ size_t stairDirectionToIndex(const StairDirection direction)
   return 0u;
 }
 
-StairDirection indexToStairDirection(const size_t index)
+constexpr StairDirection indexToStairDirection(const size_t index)
 {
-  static constexpr auto directions = std::array{
+  constexpr auto directions = std::array{
     StairDirection::PosX,
     StairDirection::NegX,
     StairDirection::PosY,
@@ -98,6 +138,8 @@ DrawShapeToolExtensionPage* createExtensionPage(
     return new DrawShapeToolUvSphereShapeExtensionPage{document, parameters, parent};
   case DrawShapeToolExtensionKind::IcoSphere:
     return new DrawShapeToolIcoSphereShapeExtensionPage{document, parameters, parent};
+  case DrawShapeToolExtensionKind::Rock:
+    return new DrawShapeToolRockShapeExtensionPage{document, parameters, parent};
   }
 
   return nullptr;
@@ -361,7 +403,7 @@ DrawShapeToolStairsExtensionPage::DrawShapeToolStairsExtensionPage(
     directionComboBox,
     QOverload<int>::of(&QComboBox::currentIndexChanged),
     this,
-    [&](const auto index) {
+    [&](const int index) {
       m_parameters.setStairDirection(indexToStairDirection(size_t(index)));
     });
 
@@ -383,22 +425,98 @@ DrawShapeToolArchShapeExtensionPage::DrawShapeToolArchShapeExtensionPage(
   : DrawShapeToolCircularShapeExtensionPage{parameters, parent}
   , m_parameters{parameters}
 {
+  auto* spandrelCheckBox = new QCheckBox{tr("Spandrel")};
+
   auto* thicknessLabel = new QLabel{tr("Thickness: ")};
   auto* thicknessBox = new QDoubleSpinBox{};
   thicknessBox->setRange(1, 1024);
 
+  connect(spandrelCheckBox, &QCheckBox::toggled, this, [&](const auto createSpandrel) {
+    m_parameters.setCreateSpandrel(createSpandrel);
+  });
   connect(
     thicknessBox,
     QOverload<double>::of(&QDoubleSpinBox::valueChanged),
     this,
     [&](const auto thickness) { m_parameters.setThickness(thickness); });
 
+  addWidget(spandrelCheckBox);
   addWidget(thicknessLabel);
   addWidget(thicknessBox);
   addApplyButton(document);
 
-  m_notifierConnection += m_parameters.parametersDidChangeNotifier.connect(
-    [=, this]() { thicknessBox->setValue(m_parameters.thickness()); });
+  m_notifierConnection += m_parameters.parametersDidChangeNotifier.connect([=, this]() {
+    spandrelCheckBox->setChecked(m_parameters.createSpandrel());
+    thicknessBox->setValue(m_parameters.thickness());
+  });
+}
+
+DrawShapeToolRockShapeExtensionPage::DrawShapeToolRockShapeExtensionPage(
+  MapDocument& document, DrawShapeToolParameters& parameters, QWidget* parent)
+  : DrawShapeToolExtensionPage{parent}
+  , m_parameters{parameters}
+{
+  auto* typeBox = new QComboBox{};
+  for (const auto type : mdl::RockTypes)
+  {
+    typeBox->addItem(rockTypeName(type));
+  }
+
+  auto* detailLabel = new QLabel{tr("Detail: ")};
+  auto* detailSlider = new QSlider{Qt::Horizontal};
+  detailSlider->setRange(0, 100);
+  detailSlider->setTickPosition(QSlider::TicksBelow);
+  detailSlider->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+  detailSlider->setMinimumWidth(150);
+  detailSlider->setToolTip(
+    tr("Controls how complex the rock is. Depending on the type, this is the number of "
+       "faces, layers or pieces. Larger shapes get more of them at the same setting."));
+  detailLabel->setToolTip(detailSlider->toolTip());
+
+  auto* seedLabel = new QLabel{tr("Seed: ")};
+  auto* seedBox = new QSpinBox{};
+  seedBox->setRange(0, int(DrawShapeToolParameters::MaxRockSeed));
+  auto* randomSeedButton = createBitmapButton("Randomize.svg", tr("Set a random seed"));
+
+  auto* incrementSeedButton = createBitmapToggleButton(
+    "Auto_Inc.svg", tr("Increment the seed automatically every time a rock is created."));
+
+  connect(
+    typeBox,
+    QOverload<int>::of(&QComboBox::currentIndexChanged),
+    this,
+    [&](const int index) { m_parameters.setRockType(indexToRockType(size_t(index))); });
+  connect(detailSlider, &QSlider::valueChanged, this, [&](const auto detail) {
+    m_parameters.setRockDetail(double(detail) / 100.0);
+  });
+  connect(
+    seedBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [&](const auto seed) {
+      m_parameters.setRockSeed(uint32_t(seed));
+    });
+  connect(randomSeedButton, &QToolButton::clicked, this, [&]() {
+    m_parameters.setRockSeed(
+      QRandomGenerator::global()->bounded(DrawShapeToolParameters::MaxRockSeed + 1));
+  });
+  connect(
+    incrementSeedButton, &QToolButton::toggled, this, [&](const auto incrementRockSeed) {
+      m_parameters.setIncrementRockSeed(incrementRockSeed);
+    });
+
+  addWidget(typeBox);
+  addWidget(detailLabel);
+  addWidget(detailSlider);
+  addWidget(seedLabel);
+  addWidget(seedBox);
+  addWidget(randomSeedButton);
+  addWidget(incrementSeedButton);
+  addApplyButton(document);
+
+  m_notifierConnection += m_parameters.parametersDidChangeNotifier.connect([=, this]() {
+    typeBox->setCurrentIndex(int(rockTypeToIndex(m_parameters.rockType())));
+    detailSlider->setValue(int(std::lround(m_parameters.rockDetail() * 100.0)));
+    seedBox->setValue(int(m_parameters.rockSeed()));
+    incrementSeedButton->setChecked(m_parameters.incrementRockSeed());
+  });
 }
 
 std::vector<DrawShapeToolExtensionPage*> createDrawShapeToolExtensionPages(

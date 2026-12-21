@@ -18,6 +18,7 @@
  */
 
 #include "Observer.h"
+#include "mdl/AssetManager.h"
 #include "mdl/BrushBuilder.h"
 #include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
@@ -48,6 +49,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 namespace tb::mdl
 {
@@ -58,7 +60,7 @@ TEST_CASE("Map_Groups")
   auto fixture = MapFixture{};
   auto& map = fixture.create();
 
-  map.entityDefinitionManager().setDefinitions({
+  map.assetManager().entityDefinitionManager().setDefinitions({
     {"point_entity",
      Color{},
      "this is a point entity",
@@ -66,7 +68,8 @@ TEST_CASE("Map_Groups")
      PointEntityDefinition{vm::bbox3d{16.0}, {}, {}}},
   });
 
-  const auto& pointEntityDefinition = map.entityDefinitionManager().definitions().front();
+  const auto& pointEntityDefinition =
+    map.assetManager().entityDefinitionManager().definitions().front();
 
   SECTION("currentGroupOrWorld")
   {
@@ -77,13 +80,12 @@ TEST_CASE("Map_Groups")
 
     SECTION("Map contains nodes")
     {
-      auto* entityNode = new EntityNode{Entity{}};
-      auto* innerGroupNode = new GroupNode{Group{"inner"}};
-      auto* outerGroupNode = new GroupNode{Group{"outer"}};
 
-      addNodes(map, {{&parentForNodes(map), {outerGroupNode}}});
-      addNodes(map, {{outerGroupNode, {innerGroupNode}}});
-      addNodes(map, {{innerGroupNode, {entityNode}}});
+      auto* outerGroupNode =
+        addNode(map, parentForNodes(map), std::make_unique<GroupNode>(Group{"outer"}));
+      auto* innerGroupNode =
+        addNode(map, *outerGroupNode, std::make_unique<GroupNode>(Group{"inner"}));
+      addNode(map, *innerGroupNode, std::make_unique<EntityNode>(Entity{}));
 
       SECTION("No group is opened")
       {
@@ -107,13 +109,12 @@ TEST_CASE("Map_Groups")
 
   SECTION("openGroup")
   {
-    auto* entityNode1 = new EntityNode{Entity{}};
-    auto* innerGroupNode = new GroupNode{Group{"inner"}};
-    auto* outerGroupNode = new GroupNode{Group{"outer"}};
 
-    addNodes(map, {{&parentForNodes(map), {outerGroupNode}}});
-    addNodes(map, {{outerGroupNode, {innerGroupNode}}});
-    addNodes(map, {{innerGroupNode, {entityNode1}}});
+    auto* outerGroupNode =
+      addNode(map, parentForNodes(map), std::make_unique<GroupNode>(Group{"outer"}));
+    auto* innerGroupNode =
+      addNode(map, *outerGroupNode, std::make_unique<GroupNode>(Group{"inner"}));
+    addNode(map, *innerGroupNode, std::make_unique<EntityNode>(Entity{}));
 
     REQUIRE(outerGroupNode->closed());
     REQUIRE(innerGroupNode->closed());
@@ -149,13 +150,12 @@ TEST_CASE("Map_Groups")
 
   SECTION("closeGroup")
   {
-    auto* entityNode1 = new EntityNode{Entity{}};
-    auto* innerGroupNode = new GroupNode{Group{"inner"}};
-    auto* outerGroupNode = new GroupNode{Group{"outer"}};
 
-    addNodes(map, {{&parentForNodes(map), {outerGroupNode}}});
-    addNodes(map, {{outerGroupNode, {innerGroupNode}}});
-    addNodes(map, {{innerGroupNode, {entityNode1}}});
+    auto* outerGroupNode =
+      addNode(map, parentForNodes(map), std::make_unique<GroupNode>(Group{"outer"}));
+    auto* innerGroupNode =
+      addNode(map, *outerGroupNode, std::make_unique<GroupNode>(Group{"inner"}));
+    addNode(map, *innerGroupNode, std::make_unique<EntityNode>(Entity{}));
 
     openGroup(map, *outerGroupNode);
 
@@ -202,13 +202,12 @@ TEST_CASE("Map_Groups")
 
     SECTION("Create group with one node")
     {
-      using CreateNode = std::function<Node*(const Map&)>;
+      using CreateNode = std::function<std::unique_ptr<Node>(const Map&)>;
       auto createNode = GENERATE_COPY(
         CreateNode{[](const auto& m) { return createBrushNode(m); }},
         CreateNode{[](const auto&) { return createPatchNode(); }});
 
-      auto* node = createNode(map);
-      addNodes(map, {{&parentForNodes(map), {node}}});
+      auto* node = addNode(map, parentForNodes(map), createNode(map));
       selectNodes(map, {node});
 
       auto* groupNode = groupSelectedNodes(map, "test");
@@ -226,14 +225,12 @@ TEST_CASE("Map_Groups")
 
     SECTION("Create group with partial brush entity")
     {
-      auto* childNode1 = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {childNode1}}});
+      auto* childNode1 = addNode(map, parentForNodes(map), createBrushNode(map));
 
-      auto* childNode2 = createPatchNode();
-      addNodes(map, {{&parentForNodes(map), {childNode2}}});
+      auto* childNode2 = addNode(map, parentForNodes(map), createPatchNode());
 
-      auto* entityNode = new EntityNode{Entity{}};
-      addNodes(map, {{&parentForNodes(map), {entityNode}}});
+      auto* entityNode =
+        addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
       reparentNodes(map, {{entityNode, {childNode1, childNode2}}});
 
       selectNodes(map, {childNode1});
@@ -258,14 +255,12 @@ TEST_CASE("Map_Groups")
 
     SECTION("Create group with full brush entity")
     {
-      auto* childNode1 = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {childNode1}}});
+      auto* childNode1 = addNode(map, parentForNodes(map), createBrushNode(map));
 
-      auto* childNode2 = createPatchNode();
-      addNodes(map, {{&parentForNodes(map), {childNode2}}});
+      auto* childNode2 = addNode(map, parentForNodes(map), createPatchNode());
 
-      auto* entityNode = new EntityNode{Entity{}};
-      addNodes(map, {{&parentForNodes(map), {entityNode}}});
+      auto* entityNode =
+        addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
       reparentNodes(map, {{entityNode, {childNode1, childNode2}}});
 
       selectNodes(map, {childNode1, childNode2});
@@ -292,10 +287,10 @@ TEST_CASE("Map_Groups")
 
     SECTION("New groups are added to the source layer")
     {
-      auto* layerNode1 = new LayerNode{Layer{"test1"}};
-      auto* layerNode2 = new LayerNode{Layer{"test2"}};
-      addNodes(map, {{&map.worldNode(), {layerNode1}}});
-      addNodes(map, {{&map.worldNode(), {layerNode2}}});
+      auto* layerNode1 =
+        addNode(map, map.worldNode(), std::make_unique<LayerNode>(Layer{"test1"}));
+      auto* layerNode2 =
+        addNode(map, map.worldNode(), std::make_unique<LayerNode>(Layer{"test2"}));
 
       setCurrentLayer(map, layerNode1);
       auto* entityNode = createPointEntity(map, pointEntityDefinition, {0, 0, 0});
@@ -307,17 +302,23 @@ TEST_CASE("Map_Groups")
       auto* newGroupNode = groupSelectedNodes(map, "Group in Layer 1");
 
       CHECK(entityNode->parent() == newGroupNode);
-      CHECK(findContainingLayer(entityNode) == layerNode1);
-      CHECK(findContainingLayer(newGroupNode) == layerNode1);
+      CHECK(findContainingLayer(*entityNode) == layerNode1);
+      CHECK(findContainingLayer(*newGroupNode) == layerNode1);
       CHECK(map.editorContext().currentLayer() == layerNode2);
     }
 
     SECTION("Grouping objects within a linked group keeps their link IDs")
     {
-      auto* nestedBrushNode = createBrushNode(map);
-      auto* nestedEntityNode = new EntityNode{Entity{}};
+      auto nestedBrushNodePtr = createBrushNode(map);
+      auto* nestedBrushNode = nestedBrushNodePtr.get();
+      auto nestedEntityNodePtr = std::make_unique<EntityNode>(Entity{});
+      auto* nestedEntityNode = nestedEntityNodePtr.get();
 
-      addNodes(map, {{&parentForNodes(map), {nestedBrushNode, nestedEntityNode}}});
+      addNodes(
+        map,
+        parentForNodes(map),
+        kdl::vec_from<std::unique_ptr<Node>>(
+          std::move(nestedBrushNodePtr), std::move(nestedEntityNodePtr)));
       selectNodes(map, {nestedBrushNode, nestedEntityNode});
 
       auto* nestedGroupNode = groupSelectedNodes(map, "nested");
@@ -327,12 +328,17 @@ TEST_CASE("Map_Groups")
 
       auto* linkedNestedGroupNode = createLinkedDuplicate(map);
 
-      auto* brushNode = createBrushNode(map);
-      auto* entityNode = new EntityNode{Entity{}};
-      auto* entityBrushNode = createBrushNode(map);
-      entityNode->addChild(entityBrushNode);
+      auto brushNodePtr = createBrushNode(map);
+      auto* brushNode = brushNodePtr.get();
+      auto entityNodePtr = std::make_unique<EntityNode>(Entity{});
+      auto* entityNode = entityNodePtr.get();
+      auto* entityBrushNode = &entityNode->addChild(createBrushNode(map));
 
-      addNodes(map, {{&parentForNodes(map), {brushNode, entityNode}}});
+      addNodes(
+        map,
+        parentForNodes(map),
+        kdl::vec_from<std::unique_ptr<Node>>(
+          std::move(brushNodePtr), std::move(entityNodePtr)));
 
       selectNodes(map, {brushNode, entityNode, nestedGroupNode});
       auto* groupNode = groupSelectedNodes(map, "group");
@@ -365,26 +371,120 @@ TEST_CASE("Map_Groups")
     }
   }
 
+  SECTION("selectAndGroupNodes")
+  {
+    auto* layerNode = &parentForNodes(map);
+    auto* brushNode1 = addNode(map, *layerNode, createBrushNode(map));
+    auto* brushNode2 = addNode(map, *layerNode, createBrushNode(map));
+    auto* otherNode = addNode(map, *layerNode, createBrushNode(map));
+
+    selectNodes(map, {otherNode});
+
+    SECTION("Selects the nodes without a group name")
+    {
+      selectAndGroupNodes(map, {brushNode1, brushNode2}, std::nullopt);
+
+      CHECK(brushNode1->parent() == layerNode);
+      CHECK(brushNode2->parent() == layerNode);
+      CHECK_THAT(
+        map.selection().nodes,
+        UnorderedRangeEquals(std::vector<Node*>{brushNode1, brushNode2}));
+    }
+
+    SECTION("Groups the nodes and selects the group")
+    {
+      selectAndGroupNodes(map, {brushNode1, brushNode2}, "test");
+
+      REQUIRE(map.selection().groups.size() == 1);
+
+      auto* groupNode = map.selection().groups.front();
+      CHECK(groupNode->group().name() == "test");
+      CHECK(groupNode->parent() == layerNode);
+      CHECK_THAT(
+        groupNode->children(),
+        UnorderedRangeEquals(std::vector<Node*>{brushNode1, brushNode2}));
+      CHECK(otherNode->parent() == layerNode);
+      CHECK_THAT(map.selection().nodes, RangeEquals(std::vector<Node*>{groupNode}));
+    }
+
+    SECTION("Does not group a single node")
+    {
+      selectAndGroupNodes(map, {brushNode1}, "test");
+
+      CHECK(brushNode1->parent() == layerNode);
+      CHECK_THAT(map.selection().nodes, RangeEquals(std::vector<Node*>{brushNode1}));
+    }
+
+    SECTION("Leaves nodes in brush entities ungrouped")
+    {
+      auto* entityNode = addNode(map, *layerNode, std::make_unique<EntityNode>(Entity{}));
+      auto* entityBrushNode = addNode(map, *entityNode, createBrushNode(map));
+
+      selectAndGroupNodes(map, {brushNode1, entityBrushNode, brushNode2}, "test");
+
+      REQUIRE(map.selection().groups.size() == 1);
+
+      auto* groupNode = map.selection().groups.front();
+      CHECK_THAT(
+        groupNode->children(),
+        UnorderedRangeEquals(std::vector<Node*>{brushNode1, brushNode2}));
+      CHECK(entityBrushNode->parent() == entityNode);
+      CHECK(entityNode->parent() == layerNode);
+      CHECK_THAT(
+        map.selection().nodes,
+        UnorderedRangeEquals(std::vector<Node*>{groupNode, entityBrushNode}));
+    }
+
+    SECTION("Does not group a single node outside of brush entities")
+    {
+      auto* entityNode = addNode(map, *layerNode, std::make_unique<EntityNode>(Entity{}));
+      auto* entityBrushNode = addNode(map, *entityNode, createBrushNode(map));
+
+      selectAndGroupNodes(map, {brushNode1, entityBrushNode}, "test");
+
+      CHECK(brushNode1->parent() == layerNode);
+      CHECK(entityBrushNode->parent() == entityNode);
+      CHECK(map.selection().groups.empty());
+      CHECK_THAT(
+        map.selection().nodes,
+        UnorderedRangeEquals(std::vector<Node*>{brushNode1, entityBrushNode}));
+    }
+
+    SECTION("Groups point entities")
+    {
+      auto* entityNode = addNode(map, *layerNode, std::make_unique<EntityNode>(Entity{}));
+
+      selectAndGroupNodes(map, {brushNode1, entityNode}, "test");
+
+      REQUIRE(map.selection().groups.size() == 1);
+
+      auto* groupNode = map.selection().groups.front();
+      CHECK_THAT(
+        groupNode->children(),
+        UnorderedRangeEquals(std::vector<Node*>{brushNode1, entityNode}));
+    }
+  }
+
   SECTION("ungroupSelectedNodes")
   {
     SECTION("Ungroup inner group")
     {
       // https://github.com/TrenchBroom/TrenchBroom/issues/2050
 
-      auto* outerEntityNode1 = new EntityNode{Entity{}};
-      auto* outerEntityNode2 = new EntityNode{Entity{}};
-      auto* innerEntityNode1 = new EntityNode{Entity{}};
-      auto* innerEntityNode2 = new EntityNode{Entity{}};
 
-      addNodes(map, {{&parentForNodes(map), {innerEntityNode1}}});
-      addNodes(map, {{&parentForNodes(map), {innerEntityNode2}}});
+      auto* innerEntityNode1 =
+        addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
+      auto* innerEntityNode2 =
+        addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
       selectNodes(map, {innerEntityNode1, innerEntityNode2});
 
       auto* innerGroupNode = groupSelectedNodes(map, "Inner");
 
       deselectAll(map);
-      addNodes(map, {{&parentForNodes(map), {outerEntityNode1}}});
-      addNodes(map, {{&parentForNodes(map), {outerEntityNode2}}});
+      auto* outerEntityNode1 =
+        addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
+      auto* outerEntityNode2 =
+        addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
       selectNodes(map, {innerGroupNode, outerEntityNode1, outerEntityNode2});
 
       auto* outerGroupNode = groupSelectedNodes(map, "Outer");
@@ -407,11 +507,11 @@ TEST_CASE("Map_Groups")
       CHECK(!outerGroupNode->opened());
       CHECK(!innerGroupNode->opened());
 
-      CHECK(findOutermostClosedGroup(innerEntityNode1) == outerGroupNode);
-      CHECK(findOutermostClosedGroup(outerEntityNode1) == outerGroupNode);
+      CHECK(findOutermostClosedGroup(*innerEntityNode1) == outerGroupNode);
+      CHECK(findOutermostClosedGroup(*outerEntityNode1) == outerGroupNode);
 
-      CHECK(findContainingGroup(innerEntityNode1) == innerGroupNode);
-      CHECK(findContainingGroup(outerEntityNode1) == outerGroupNode);
+      CHECK(findContainingGroup(*innerEntityNode1) == innerGroupNode);
+      CHECK(findContainingGroup(*outerEntityNode1) == outerGroupNode);
 
       // open the outer group and ungroup the inner group
       openGroup(map, *outerGroupNode);
@@ -425,9 +525,9 @@ TEST_CASE("Map_Groups")
 
     SECTION("Ungrouping leaves a point entity selected")
     {
-      auto* entityNode1 = new EntityNode{Entity{}};
 
-      addNodes(map, {{&parentForNodes(map), {entityNode1}}});
+      auto* entityNode1 =
+        addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
       selectNodes(map, {entityNode1});
 
       auto* groupNode = groupSelectedNodes(map, "Group");
@@ -441,21 +541,23 @@ TEST_CASE("Map_Groups")
     {
       const auto builder = BrushBuilder{map.worldNode().mapFormat(), map.worldBounds()};
 
-      auto* entityNode1 = new EntityNode{Entity{}};
-      addNodes(map, {{&parentForNodes(map), {entityNode1}}});
+      auto* entityNode1 =
+        addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
 
-      auto* brushNode1 = new BrushNode{
-        builder.createCuboid(vm::bbox3d{{0, 0, 0}, {64, 64, 64}}, "material")
-        | kdl::value()};
-      addNodes(map, {{entityNode1, {brushNode1}}});
+      auto* brushNode1 = addNode(
+        map,
+        *entityNode1,
+        std::make_unique<BrushNode>(
+          builder.createCuboid(vm::bbox3d{{0, 0, 0}, {64, 64, 64}}, "material")
+          | kdl::value()));
       selectNodes(map, {entityNode1});
       CHECK_THAT(map.selection().nodes, Equals(std::vector<Node*>{brushNode1}));
       CHECK(!entityNode1->selected());
       CHECK(brushNode1->selected());
 
       auto* groupNode = groupSelectedNodes(map, "Group");
-      CHECK_THAT(groupNode->children(), Equals(std::vector<Node*>{entityNode1}));
-      CHECK_THAT(entityNode1->children(), Equals(std::vector<Node*>{brushNode1}));
+      CHECK_THAT(groupNode->children(), RangeEquals(std::vector<Node*>{entityNode1}));
+      CHECK_THAT(entityNode1->children(), RangeEquals(std::vector<Node*>{brushNode1}));
       CHECK_THAT(map.selection().nodes, Equals(std::vector<Node*>{groupNode}));
       CHECK(map.selection().allBrushes() == std::vector<BrushNode*>{brushNode1});
       CHECK(!map.selection().hasBrushes());
@@ -469,11 +571,11 @@ TEST_CASE("Map_Groups")
     SECTION("Ungrouping works in a mixed selection")
     {
       // https://github.com/TrenchBroom/TrenchBroom/issues/3824
-      auto* entityNode1 = new EntityNode{Entity{}};
-      auto* entityNode2 = new EntityNode{Entity{}};
 
-      addNodes(map, {{&parentForNodes(map), {entityNode1}}});
-      addNodes(map, {{&parentForNodes(map), {entityNode2}}});
+      auto* entityNode1 =
+        addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
+      auto* entityNode2 =
+        addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
       selectNodes(map, {entityNode1});
 
       auto* groupNode = groupSelectedNodes(map, "Group");
@@ -490,8 +592,7 @@ TEST_CASE("Map_Groups")
 
     SECTION("Ungrouping linked groups")
     {
-      auto* brushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {brushNode}}});
+      auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
       selectNodes(map, {brushNode});
 
@@ -520,7 +621,7 @@ TEST_CASE("Map_Groups")
 
       REQUIRE_THAT(
         map.worldNode().defaultLayer()->children(),
-        UnorderedEquals(
+        UnorderedRangeEquals(
           std::vector<Node*>{groupNode, linkedGroupNode, linkedGroupNode2}));
 
       SECTION(
@@ -531,7 +632,7 @@ TEST_CASE("Map_Groups")
         ungroupSelectedNodes(map);
         CHECK_THAT(
           map.worldNode().defaultLayer()->children(),
-          UnorderedEquals(
+          UnorderedRangeEquals(
             std::vector<Node*>{groupNode, linkedGroupNode, linkedBrushNode2}));
         CHECK(groupNode->linkId() == linkedGroupNode->linkId());
         CHECK(linkedGroupNode2->linkId() != groupNode->linkId());
@@ -548,7 +649,7 @@ TEST_CASE("Map_Groups")
         ungroupSelectedNodes(map);
         CHECK_THAT(
           map.worldNode().defaultLayer()->children(),
-          UnorderedEquals(
+          UnorderedRangeEquals(
             std::vector<Node*>{groupNode, linkedBrushNode, linkedBrushNode2}));
 
         CHECK(groupNode->linkId() == originalGroupLinkId);
@@ -570,7 +671,7 @@ TEST_CASE("Map_Groups")
         ungroupSelectedNodes(map);
         CHECK_THAT(
           map.worldNode().defaultLayer()->children(),
-          UnorderedEquals(
+          UnorderedRangeEquals(
             std::vector<Node*>{brushNode, linkedBrushNode, linkedBrushNode2}));
 
         CHECK(groupNode->linkId() != originalGroupLinkId);
@@ -585,7 +686,7 @@ TEST_CASE("Map_Groups")
       map.undoCommand();
       CHECK_THAT(
         map.worldNode().defaultLayer()->children(),
-        UnorderedEquals(
+        UnorderedRangeEquals(
           std::vector<Node*>{groupNode, linkedGroupNode, linkedGroupNode2}));
       CHECK(groupNode->linkId() == originalGroupLinkId);
       CHECK(linkedGroupNode->linkId() == originalGroupLinkId);
@@ -599,21 +700,21 @@ TEST_CASE("Map_Groups")
 
   SECTION("mergeSelectedGroupsWithGroup")
   {
-    auto* entityNode1 = new EntityNode{Entity{}};
-    addNodes(map, {{&parentForNodes(map), {entityNode1}}});
+    auto* entityNode1 =
+      addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
     deselectAll(map);
     selectNodes(map, {entityNode1});
     auto* groupNode1 = groupSelectedNodes(map, "group1");
 
-    auto* entityNode2 = new EntityNode{Entity{}};
-    addNodes(map, {{&parentForNodes(map), {entityNode2}}});
+    auto* entityNode2 =
+      addNode(map, parentForNodes(map), std::make_unique<EntityNode>(Entity{}));
     deselectAll(map);
     selectNodes(map, {entityNode2});
     auto* groupNode2 = groupSelectedNodes(map, "group2");
 
     CHECK_THAT(
       map.editorContext().currentLayer()->children(),
-      UnorderedEquals(std::vector<Node*>{groupNode1, groupNode2}));
+      UnorderedRangeEquals(std::vector<Node*>{groupNode1, groupNode2}));
 
     selectNodes(map, {groupNode1, groupNode2});
     mergeSelectedGroupsWithGroup(map, groupNode2);
@@ -621,18 +722,17 @@ TEST_CASE("Map_Groups")
     CHECK_THAT(map.selection().nodes, Equals(std::vector<Node*>{groupNode2}));
     CHECK_THAT(
       map.editorContext().currentLayer()->children(),
-      Equals(std::vector<Node*>{groupNode2}));
+      RangeEquals(std::vector<Node*>{groupNode2}));
 
-    CHECK_THAT(groupNode1->children(), UnorderedEquals(std::vector<Node*>{}));
+    CHECK_THAT(groupNode1->children(), UnorderedRangeEquals(std::vector<Node*>{}));
     CHECK_THAT(
       groupNode2->children(),
-      UnorderedEquals(std::vector<Node*>{entityNode1, entityNode2}));
+      UnorderedRangeEquals(std::vector<Node*>{entityNode1, entityNode2}));
   }
 
   SECTION("renameSelectedGroups")
   {
-    auto* brushNode1 = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode1}}});
+    auto* brushNode1 = addNode(map, parentForNodes(map), createBrushNode(map));
     selectNodes(map, {brushNode1});
 
     auto* groupNode = groupSelectedNodes(map, "test");
@@ -649,8 +749,7 @@ TEST_CASE("Map_Groups")
 
   SECTION("createLinkedDuplicate")
   {
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
     selectNodes(map, {brushNode});
 
     auto* groupNode = groupSelectedNodes(map, "test");
@@ -670,8 +769,7 @@ TEST_CASE("Map_Groups")
 
   SECTION("separateSelectedLinkedGroups")
   {
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
     selectNodes(map, {brushNode});
 
     auto* groupNode = groupSelectedNodes(map, "test");
@@ -786,10 +884,10 @@ TEST_CASE("Map_Groups")
        *     linkedNestedLinkedEntityNode
        */
 
-      auto* nestedGroupNode = new GroupNode{Group{"nestedGroupNode"}};
-      auto* nestedEntityNode = new EntityNode{Entity{}};
-      nestedGroupNode->addChild(nestedEntityNode);
-      addNodes(map, {{groupNode, {nestedGroupNode}}});
+      auto nestedGroupNodePtr = std::make_unique<GroupNode>(Group{"nestedGroupNode"});
+      auto* nestedGroupNode = nestedGroupNodePtr.get();
+      nestedGroupNode->addChild(std::make_unique<EntityNode>(Entity{}));
+      addNode(map, *groupNode, std::move(nestedGroupNodePtr));
 
       openGroup(map, *groupNode);
       deselectAll(map);
@@ -844,22 +942,35 @@ TEST_CASE("Map_Groups")
 
   SECTION("extractLinkedGroups")
   {
-    auto* ungroupedNode = new EntityNode{Entity{}};
-    auto* groupedBrushNode = createBrushNode(map);
-    auto* groupedEntityNode = new EntityNode{Entity{{{"some key", "some value"}}}};
-    auto* groupedBrushEntityBrushNode1 = createBrushNode(map);
-    auto* groupedBrushEntityBrushNode2 = createBrushNode(map);
-    auto* groupedBrushEntityNode =
-      new EntityNode{Entity{{{"some other key", "some other value"}}}};
+    auto ungroupedNodePtr = std::make_unique<EntityNode>(Entity{});
+    auto* ungroupedNode = ungroupedNodePtr.get();
+    auto groupedBrushNodePtr = createBrushNode(map);
+    auto* groupedBrushNode = groupedBrushNodePtr.get();
+    auto groupedEntityNodePtr =
+      std::make_unique<EntityNode>(Entity{{{"some key", "some value"}}});
+    auto* groupedEntityNode = groupedEntityNodePtr.get();
+    auto groupedBrushEntityBrushNode1Ptr = createBrushNode(map);
+    auto* groupedBrushEntityBrushNode1 = groupedBrushEntityBrushNode1Ptr.get();
+    auto groupedBrushEntityBrushNode2Ptr = createBrushNode(map);
+    auto* groupedBrushEntityBrushNode2 = groupedBrushEntityBrushNode2Ptr.get();
+    auto groupedBrushEntityNodePtr =
+      std::make_unique<EntityNode>(Entity{{{"some other key", "some other value"}}});
+    auto* groupedBrushEntityNode = groupedBrushEntityNodePtr.get();
 
     addNodes(
       map,
-      {{&parentForNodes(map),
-        {groupedBrushNode, groupedEntityNode, groupedBrushEntityNode, ungroupedNode}}});
+      parentForNodes(map),
+      kdl::vec_from<std::unique_ptr<Node>>(
+        std::move(groupedBrushNodePtr),
+        std::move(groupedEntityNodePtr),
+        std::move(groupedBrushEntityNodePtr),
+        std::move(ungroupedNodePtr)));
     addNodes(
       map,
-      {{groupedBrushEntityNode,
-        {groupedBrushEntityBrushNode1, groupedBrushEntityBrushNode2}}});
+      *groupedBrushEntityNode,
+      kdl::vec_from<std::unique_ptr<Node>>(
+        std::move(groupedBrushEntityBrushNode1Ptr),
+        std::move(groupedBrushEntityBrushNode2Ptr)));
     selectNodes(map, {groupedBrushNode, groupedEntityNode, groupedBrushEntityNode});
 
     auto* groupNode = groupSelectedNodes(map, "original group");
@@ -953,11 +1064,12 @@ TEST_CASE("Map_Groups")
         closeGroup(map);
 
         // Replicating the changes to the linked group has changed the original group
+        const auto groupChildren = groupNode->children();
         auto iUpdatedEntityNode =
-          std::ranges::find_if(groupNode->children(), [](const auto* node) {
+          std::ranges::find_if(groupChildren, [](const auto* node) {
             return dynamic_cast<const EntityNode*>(node) && !node->hasChildren();
           });
-        REQUIRE(iUpdatedEntityNode != groupNode->children().end());
+        REQUIRE(iUpdatedEntityNode != groupChildren.end());
         auto* updatedEntityNode = dynamic_cast<EntityNode*>(*iUpdatedEntityNode);
 
         REQUIRE(
@@ -979,7 +1091,7 @@ TEST_CASE("Map_Groups")
 
         const auto [newProtectedGroupNode, newUnprotectedGroupNode] =
           findNodeOrDescendant<EntityNode>(
-            {newGroupNodes[0]->children()},
+            newGroupNodes[0]->children(),
             [](const auto& entityNode) {
               return !entityNode.entity().protectedProperties().empty();
             })
@@ -1025,7 +1137,7 @@ TEST_CASE("Map_Groups")
 
         CHECK_THAT(
           groupNode->children(),
-          UnorderedEquals(std::vector<Node*>{groupedBrushNode, groupedEntityNode}));
+          UnorderedRangeEquals(std::vector<Node*>{groupedBrushNode, groupedEntityNode}));
       }
 
       SECTION("Extracting a brush entity partially")
@@ -1053,7 +1165,7 @@ TEST_CASE("Map_Groups")
 
         CHECK_THAT(
           groupNode->children(),
-          UnorderedEquals(std::vector<Node*>{
+          UnorderedRangeEquals(std::vector<Node*>{
             groupedBrushNode, groupedEntityNode, groupedBrushEntityNode}));
       }
 
@@ -1101,21 +1213,22 @@ TEST_CASE("Map_Groups")
 
   SECTION("canUpdateLinkedGroups")
   {
-    auto* innerGroupNode = new mdl::GroupNode{mdl::Group{"inner"}};
-    auto* entityNode = new mdl::EntityNode{mdl::Entity{}};
-    innerGroupNode->addChild(entityNode);
+    auto innerGroupNode = std::make_unique<mdl::GroupNode>(mdl::Group{"inner"});
+    auto* entityNode =
+      &innerGroupNode->addChild(std::make_unique<mdl::EntityNode>(mdl::Entity{}));
 
-    auto* linkedInnerGroupNode =
-      static_cast<mdl::GroupNode*>(innerGroupNode->cloneRecursively(map.worldBounds()));
+    auto linkedInnerGroupNode = innerGroupNode->cloneRecursively(map.worldBounds());
 
     auto* linkedEntityNode =
       dynamic_cast<mdl::EntityNode*>(linkedInnerGroupNode->children().front());
     REQUIRE(linkedEntityNode != nullptr);
 
-    auto* outerGroupNode = new mdl::GroupNode{mdl::Group{"outer"}};
-    outerGroupNode->addChildren({innerGroupNode, linkedInnerGroupNode});
+    auto outerGroupNodePtr = std::make_unique<mdl::GroupNode>(mdl::Group{"outer"});
+    auto* outerGroupNode = outerGroupNodePtr.get();
+    outerGroupNode->addChildren(kdl::vec_from<std::unique_ptr<mdl::Node>>(
+      std::move(innerGroupNode), std::move(linkedInnerGroupNode)));
 
-    addNodes(map, {{&parentForNodes(map), {outerGroupNode}}});
+    addNode(map, parentForNodes(map), std::move(outerGroupNodePtr));
     selectNodes(map, {outerGroupNode});
 
     const auto entityNodes = map.selection().allEntities();

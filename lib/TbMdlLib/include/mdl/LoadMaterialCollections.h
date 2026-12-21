@@ -20,18 +20,10 @@
 #pragma once
 
 #include "base/Result.h"
-#include "gl/TextureResource.h"
-#include "mdl/Palette.h"
-#include "mdl/Quake3Shader.h"
+#include "mdl/CreateTextureResource.h"
 
 #include <filesystem>
-#include <optional>
 #include <vector>
-
-namespace kdl
-{
-class task_manager;
-}
 
 namespace tb
 {
@@ -43,28 +35,32 @@ class Material;
 class MaterialCollection;
 } // namespace gl
 
-namespace fs
-{
-class FileSystem;
-} // namespace fs
-
 namespace mdl
 {
-struct MaterialConfig;
+class AssetSources;
+class GameAssetSources;
 
+/**
+ * Loads the material with the given path. If there is a shader for the material, the
+ * material is loaded from that shader.
+ *
+ * The given shaders must be sorted as returned by loadShaders.
+ */
 Result<gl::Material> loadMaterial(
-  const fs::FileSystem& fs,
-  const MaterialConfig& materialConfig,
+  const AssetSources& assetSources,
   const std::filesystem::path& materialPath,
-  const gl::CreateTextureResource& createResource,
-  const std::vector<Quake3Shader>& shaders,
-  const std::optional<Palette>& palette);
+  const CreateTextureResource& createResource,
+  Logger& logger);
 
+/**
+ * Loads all materials and groups them into collections. Materials that have a shader are
+ * loaded from that shader.
+ *
+ * The given shaders must be sorted as returned by loadShaders.
+ */
 Result<std::vector<gl::MaterialCollection>> loadMaterialCollections(
-  const fs::FileSystem& fs,
-  const MaterialConfig& materialConfig,
-  const gl::CreateTextureResource& createResource,
-  kdl::task_manager& taskManager,
+  const GameAssetSources& assetSources,
+  const CreateTextureResource& createResource,
   Logger& logger);
 
 } // namespace mdl

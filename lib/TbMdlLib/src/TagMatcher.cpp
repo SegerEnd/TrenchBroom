@@ -20,7 +20,7 @@
 #include "mdl/TagMatcher.h"
 
 #include "gl/Material.h"
-#include "gl/MaterialManager.h"
+#include "mdl/AssetManager.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
 #include "mdl/Entity.h"
@@ -34,17 +34,21 @@
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Patches.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/MaterialManager.h"
 #include "mdl/PatchNode.h"
 #include "mdl/Selection.h"
 #include "mdl/UpdateBrushFaceAttributes.h"
 #include "mdl/WorldNode.h" // IWYU pragma: keep
 
 #include "kd/contracts.h"
+#include "kd/flat_set.h"
 #include "kd/ranges/to.h"
 #include "kd/string_compare.h"
+#include "kd/string_compare_natural.h"
 #include "kd/struct_io.h"
 
 #include <algorithm>
+#include <iterator>
 #include <ostream>
 #include <ranges>
 #include <vector>
@@ -122,7 +126,7 @@ public:
 
 void MaterialTagMatcher::enable(TagMatcherCallback& callback, Map& map) const
 {
-  const auto& materialManager = map.materialManager();
+  const auto& materialManager = map.assetManager().materialManager();
   const auto& allMaterials = materialManager.materials();
   auto matchingMaterials = std::vector<const gl::Material*>{};
 
@@ -131,9 +135,8 @@ void MaterialTagMatcher::enable(TagMatcherCallback& callback, Map& map) const
       return matchesMaterial(material);
     });
 
-  std::ranges::sort(matchingMaterials, [](const auto* lhs, const auto* rhs) {
-    return kdl::ci::str_compare(lhs->name(), rhs->name()) < 0;
-  });
+  std::ranges::sort(
+    matchingMaterials, kdl::ci::string_less_natural{}, &gl::Material::name);
 
   const gl::Material* material = nullptr;
   if (matchingMaterials.empty())
@@ -224,7 +227,7 @@ SurfaceParmTagMatcher::SurfaceParmTagMatcher(std::string parameter)
 {
 }
 
-SurfaceParmTagMatcher::SurfaceParmTagMatcher(kdl::vector_set<std::string> parameters)
+SurfaceParmTagMatcher::SurfaceParmTagMatcher(kdl::flat_set<std::string> parameters)
   : m_parameters{std::move(parameters)}
 {
 }
@@ -443,7 +446,7 @@ void EntityClassNameTagMatcher::enable(TagMatcherCallback& callback, Map& map) c
     return;
   }
 
-  auto matchingDefinitions = map.entityDefinitionManager().definitions()
+  auto matchingDefinitions = map.assetManager().entityDefinitionManager().definitions()
                              | std::views::filter([&](const auto& definition) {
                                  return getType(definition) == EntityDefinitionType::Brush
                                         && matchesClassname(definition.name);
@@ -451,9 +454,8 @@ void EntityClassNameTagMatcher::enable(TagMatcherCallback& callback, Map& map) c
                              | std::views::transform([](const auto& d) { return &d; })
                              | kdl::ranges::to<std::vector>();
 
-  std::ranges::sort(matchingDefinitions, [](const auto* lhs, const auto* rhs) {
-    return kdl::ci::str_compare(lhs->name, rhs->name) < 0;
-  });
+  std::ranges::sort(
+    matchingDefinitions, kdl::ci::string_less_natural{}, &EntityDefinition::name);
 
   const EntityDefinition* definition = nullptr;
   if (matchingDefinitions.empty())

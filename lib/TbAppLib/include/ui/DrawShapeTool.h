@@ -23,6 +23,9 @@
 #include "ui/CreateBrushesToolBase.h"
 #include "ui/DrawShapeToolExtensionManager.h"
 
+#include <optional>
+#include <string>
+
 namespace tb::ui
 {
 class MapDocument;
@@ -39,7 +42,11 @@ public:
   bool cancel();
 
   DrawShapeToolExtensionManager& extensionManager();
-  void applyExtensionParameters();
+
+  std::optional<std::string> groupNameForCreatedBrushes() const;
+
+private:
+  void doBrushesWereCreated() override;
 
 private:
   DrawShapeToolExtensionManager m_extensionManager;

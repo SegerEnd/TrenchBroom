@@ -87,7 +87,10 @@ public:
     return DragStatus::Deny;
   }
 
-  void end(const InputState&, const DragState&) override { m_tool.createBrushes(); }
+  void end(const InputState&, const DragState&) override
+  {
+    m_tool.createBrushes(m_tool.groupNameForCreatedBrushes());
+  }
 
   void cancel(const DragState&) override { m_tool.cancel(); }
 
@@ -215,7 +218,7 @@ const Tool& DrawShapeToolController2D::tool() const
   return m_tool;
 }
 
-std::unique_ptr<GestureTracker> DrawShapeToolController2D::acceptMouseDrag(
+std::unique_ptr<GestureTracker> DrawShapeToolController2D::doAcceptMouseDrag(
   const InputState& inputState)
 {
   if (!inputState.mouseButtonsPressed(MouseButtons::Left))

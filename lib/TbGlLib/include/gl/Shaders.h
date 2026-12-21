@@ -51,13 +51,14 @@ inline const ShaderConfig MiniMapEdgeShader = ShaderConfig{
 inline const ShaderConfig EntityModelShader = ShaderConfig{
   "Entity Model",
   {"EntityModel.vertsh"},
-  {"MapBounds.fragsh", "EntityModel.fragsh"},
+  {"AlphaFunc.fragsh", "MapBounds.fragsh", "EntityModel.fragsh"},
 };
 
 inline const ShaderConfig FaceShader = ShaderConfig{
   "Face",
   {"Face.vertsh"},
-  {"GridCommon.fragsh",
+  {"AlphaFunc.fragsh",
+   "GridCommon.fragsh",
    "Grid.fragsh",
    "MapBounds.fragsh",
    "LightingCommon.fragsh",
@@ -68,13 +69,18 @@ inline const ShaderConfig FaceShader = ShaderConfig{
 inline const ShaderConfig LightmapFaceShader = ShaderConfig{
   "Lightmap Face",
   {"LightmapFace.vertsh"},
-  {"GridCommon.fragsh", "Grid.fragsh", "LightingCommon.fragsh", "LightmapFace.fragsh"},
+  {"AlphaFunc.fragsh",
+   "GridCommon.fragsh",
+   "Grid.fragsh",
+   "LightingCommon.fragsh",
+   "LightmapFace.fragsh"},
 };
 
 inline const ShaderConfig PatchShader = ShaderConfig{
   "Patch",
   {"Face.vertsh"},
-  {"GridCommon.fragsh",
+  {"AlphaFunc.fragsh",
+   "GridCommon.fragsh",
    "Grid.fragsh",
    "MapBounds.fragsh",
    "LightingCommon.fragsh",
@@ -109,7 +115,7 @@ inline const ShaderConfig TextBackgroundShader = ShaderConfig{
 inline const ShaderConfig MaterialBrowserShader = ShaderConfig{
   "Material Browser",
   {"MaterialBrowser.vertsh"},
-  {"MaterialBrowser.fragsh"},
+  {"AlphaFunc.fragsh", "MaterialBrowser.fragsh"},
 };
 
 inline const ShaderConfig MaterialBrowserBorderShader = ShaderConfig{
@@ -169,7 +175,7 @@ inline const ShaderConfig TriangleShader = ShaderConfig{
 inline const ShaderConfig UvViewShader = ShaderConfig{
   "UV View",
   {"UvView.vertsh"},
-  {"GridCommon.fragsh", "UvView.fragsh"},
+  {"AlphaFunc.fragsh", "GridCommon.fragsh", "UvView.fragsh"},
 };
 
 } // namespace tb::gl::Shaders

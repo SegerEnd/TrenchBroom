@@ -19,6 +19,7 @@
 
 #include "ui/MapDocumentActionCache.h"
 
+#include "mdl/AssetManager.h"
 #include "mdl/EntityDefinitionManager.h"
 #include "mdl/Map.h"
 #include "mdl/TagManager.h"
@@ -38,8 +39,8 @@ void MapDocumentActionCache::connectObservers()
 {
   m_notifierConnection += m_document.documentWasLoadedNotifier.connect(
     this, &MapDocumentActionCache::documentWasLoaded);
-  m_notifierConnection += m_document.entityDefinitionsDidChangeNotifier.connect(
-    this, &MapDocumentActionCache::entityDefinitionsDidChange);
+  m_notifierConnection += m_document.assetsDidChangeNotifier.connect(
+    this, &MapDocumentActionCache::assetsDidChange);
 }
 
 std::vector<Action>& MapDocumentActionCache::cacheTagActions(
@@ -64,7 +65,7 @@ std::vector<Action>& MapDocumentActionCache::cacheEntityDefinitionActions(
   if (!m_cachedEntityDefinitionActions)
   {
     m_cachedEntityDefinitionActions = actionManager.createEntityDefinitionActions(
-      m_document.map().entityDefinitionManager().definitions());
+      m_document.map().assetManager().entityDefinitionManager().definitions());
   }
   return *m_cachedEntityDefinitionActions;
 }
@@ -80,7 +81,7 @@ void MapDocumentActionCache::documentWasLoaded()
   clearEntityDefinitionActions();
 }
 
-void MapDocumentActionCache::entityDefinitionsDidChange()
+void MapDocumentActionCache::assetsDidChange()
 {
   clearEntityDefinitionActions();
 }

@@ -4,6 +4,9 @@ target_sources(TbMdlLib
   PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/AddRemoveNodesCommand.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/AddRemoveNodesUtils.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/AssetDependencies.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/AssetManager.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/AssetSources.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Autosaver.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BasicShapes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/BezierPatch.cpp
@@ -23,6 +26,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CompilationConfig.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CompilationProfile.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CompilationTask.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/CreateTextureResource.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/CurrentGroupCommand.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/DecalDefinition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/DefParser.cpp
@@ -125,6 +129,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MapHeader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MapParser.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MapReader.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/MaterialManager.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MaterialUtils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MissingClassnameValidator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/MissingDefinitionValidator.cpp
@@ -150,6 +155,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ParallelUvCoordSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ParaxialUvCoordSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ParseCompilationConfig.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ParseConfigExpression.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ParseGameConfig.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ParseGameEngineConfig.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ParseModelDefinition.cpp
@@ -167,8 +173,10 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/PushSelection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Quake3Shader.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Quake3ShaderParser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/RecordingAssetSources.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ReparentNodesCommand.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/RepeatStack.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/RockFormation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/Selection.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SelectionChange.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/SelectionCommand.cpp

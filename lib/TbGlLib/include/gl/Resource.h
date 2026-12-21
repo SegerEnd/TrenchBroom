@@ -268,12 +268,35 @@ public:
       m_state);
   }
 
+  bool isLoaded() const
+  {
+    return std::visit(
+      kdl::overload(
+        [](const ResourceUnloaded<T>&) { return false; },
+        [](const ResourceLoading<T>&) { return false; },
+        [](const ResourceLoaded<T>&) { return true; },
+        [](const ResourceReady<T>&) { return true; },
+        [](const ResourceDropping<T>&) { return false; },
+        [](const ResourceDropped&) { return false; },
+        [](const ResourceFailed&) { return false; }),
+      m_state);
+  }
+
   bool isDropped() const { return std::holds_alternative<ResourceDropped>(m_state); }
 
   bool needsProcessing() const
   {
     return !std::holds_alternative<ResourceReady<T>>(m_state)
            && !std::holds_alternative<ResourceFailed>(m_state);
+  }
+
+  void waitForLoading() const
+  {
+    if (const auto* state = std::get_if<ResourceLoading<T>>(&m_state);
+        state && state->future.valid())
+    {
+      state->future.wait();
+    }
   }
 
   bool process(TaskRunner taskRunner, const ProcessContext& context)

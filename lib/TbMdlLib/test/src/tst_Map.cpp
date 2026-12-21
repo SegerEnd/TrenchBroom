@@ -17,11 +17,17 @@
  along with TrenchBroom. If not, see <http:www.gnu.org/licenses/>.
  */
 
+#include "Observer.h"
 #include "TestEnvironment.h"
 #include "TestLogger.h"
 #include "base/Logger.h"
 #include "fs/TestEnvironment.h"
+#include "gl/MaterialCollection.h"
+#include "gl/Resource.h"
 #include "gl/ResourceManager.h"
+#include "gl/TestGl.h"
+#include "gl/TestUtils.h"
+#include "mdl/AssetManager.h"
 #include "mdl/Brush.h"
 #include "mdl/BrushBuilder.h"
 #include "mdl/BrushFace.h"
@@ -29,14 +35,18 @@
 #include "mdl/CatchConfig.h"
 #include "mdl/EditorContext.h"
 #include "mdl/Entity.h"
+#include "mdl/EntityDefinition.h"
 #include "mdl/EntityDefinitionManager.h"
+#include "mdl/EntityModel.h"
 #include "mdl/EntityModelManager.h"
 #include "mdl/EntityNode.h"
+#include "mdl/GameConfigFixture.h"
 #include "mdl/GameInfo.h"
 #include "mdl/GroupNode.h"
 #include "mdl/LayerNode.h"
 #include "mdl/Map.h"
 #include "mdl/MapFixture.h"
+#include "mdl/Map_Assets.h"
 #include "mdl/Map_Brushes.h"
 #include "mdl/Map_CopyPaste.h"
 #include "mdl/Map_Entities.h"
@@ -45,6 +55,7 @@
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/Matchers.h"
+#include "mdl/MaterialManager.h"
 #include "mdl/PasteType.h"
 #include "mdl/TagMatcher.h"
 #include "mdl/TestFactory.h"
@@ -57,6 +68,8 @@
 #include "vm/vec_io.h" // IWYU pragma: keep
 
 #include <fmt/format.h>
+
+#include <filesystem>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -140,8 +153,8 @@ TEST_CASE("Map")
     auto& map = fixture.create();
     CHECK(!map.modified());
 
-    auto* entityNode = new EntityNode{Entity{{{"key", "value"}}}};
-    addNodes(map, {{&parentForNodes(map), {entityNode}}});
+    addNode(
+      map, parentForNodes(map), std::make_unique<EntityNode>(Entity{{{"key", "value"}}}));
 
     CHECK(map.modified());
 
@@ -167,6 +180,72 @@ TEST_CASE("Map")
     CHECK_THAT(env.loadFile("test.map"), ContainsSubstring(expectedGenerator));
   }
 
+  SECTION("saveAs reloads the assets if the map's folder changes")
+  {
+    auto env = fs::TestEnvironment{};
+    env.createDirectory("folder1");
+    env.createDirectory("folder2");
+    std::filesystem::copy_file(
+      getFixtureRoot() / "test/mdl/Map/folder/cr8_a_excerpt.wad",
+      env.dir() / "folder2/cr8_a_excerpt.wad");
+
+    env.createFile(
+      "Test.fgd", R"(@PointClass model("progs/armor.mdl") = item_armor1 : "Armor" [])");
+
+    auto fixture = MapFixture{};
+    auto& map = fixture.create(QuakeFixtureConfig);
+    REQUIRE(setEntityProperty(map, EntityPropertyKeys::Wad, "cr8_a_excerpt.wad"));
+    REQUIRE(map.assetManager().materialManager().collections().empty());
+
+    setEntityDefinitionFile(
+      map, EntityDefinitionFileSpec::makeExternal(env.dir() / "Test.fgd"));
+
+    const auto* definition =
+      map.assetManager().entityDefinitionManager().definition("item_armor1");
+    REQUIRE(definition != nullptr);
+
+    auto* entityNode = createPointEntity(map, *definition, vm::vec3d{0, 0, 0});
+    REQUIRE(entityNode != nullptr);
+
+    auto assetsDidChange = Observer<>{map.assetsDidChangeNotifier};
+
+    // the first save moves the new map into folder1
+    REQUIRE(map.saveAs(env.dir() / "folder1/test.map"));
+    REQUIRE(assetsDidChange.notifications == std::vector<std::tuple<>>{{}});
+    REQUIRE(map.assetManager().materialManager().collections().empty());
+
+    assetsDidChange.reset();
+
+    SECTION("Saving in place doesn't reload the assets")
+    {
+      REQUIRE(map.save());
+      CHECK(assetsDidChange.notifications.empty());
+    }
+
+    SECTION("Saving to the same folder doesn't reload the assets")
+    {
+      REQUIRE(map.saveAs(env.dir() / "folder1/other.map"));
+      CHECK(assetsDidChange.notifications.empty());
+    }
+
+    SECTION("Saving to another folder reloads the assets")
+    {
+      REQUIRE(map.saveAs(env.dir() / "folder2/test.map"));
+      CHECK(assetsDidChange.notifications == std::vector<std::tuple<>>{{}});
+
+      REQUIRE(map.assetManager().materialManager().collections().size() == 1);
+      CHECK(
+        map.assetManager().materialManager().collections().front().path()
+        == "cr8_a_excerpt.wad");
+
+      // the entity uses the reloaded model
+      REQUIRE(entityNode->entity().model() != nullptr);
+      CHECK(
+        entityNode->entity().model()
+        == map.assetManager().entityModelManager().model("progs/armor.mdl"));
+    }
+  }
+
   SECTION("selection")
   {
     auto fixture = MapFixture{};
@@ -174,22 +253,23 @@ TEST_CASE("Map")
 
     SECTION("brushFaces")
     {
-      auto* brushNode = createBrushNode(map);
+      auto brushNodePtr = createBrushNode(map);
+      auto* brushNode = brushNodePtr.get();
       CHECK(brushNode->logicalBounds().center() == vm::vec3d{0, 0, 0});
 
-      addNodes(map, {{&parentForNodes(map), {brushNode}}});
+      addNode(map, parentForNodes(map), std::move(brushNodePtr));
 
       const auto topFaceIndex = brushNode->brush().findFace(vm::vec3d{0, 0, 1});
       REQUIRE(topFaceIndex);
 
       // select the top face
-      selectBrushFaces(map, {{brushNode, *topFaceIndex}});
+      selectBrushFaces(map, {{*brushNode, *topFaceIndex}});
       CHECK_THAT(
         map.selection().brushFaces,
-        Equals(std::vector<mdl::BrushFaceHandle>{{brushNode, *topFaceIndex}}));
+        Equals(std::vector<mdl::BrushFaceHandle>{{*brushNode, *topFaceIndex}}));
 
       // deselect it
-      deselectBrushFaces(map, {{brushNode, *topFaceIndex}});
+      deselectBrushFaces(map, {{*brushNode, *topFaceIndex}});
       CHECK_THAT(map.selection().brushFaces, Equals(std::vector<mdl::BrushFaceHandle>{}));
 
       // select the brush
@@ -216,38 +296,45 @@ TEST_CASE("Map")
       map.undoCommand();
       CHECK_THAT(
         map.selection().brushFaces,
-        Equals(std::vector<mdl::BrushFaceHandle>{{brushNode, *topFaceIndex}}));
+        Equals(std::vector<mdl::BrushFaceHandle>{{*brushNode, *topFaceIndex}}));
     }
 
     SECTION("allEntities")
     {
       GIVEN("A document with multiple entity nodes in various configurations")
       {
-        auto* topLevelEntityNode = new EntityNode{Entity{}};
+        auto topLevelEntityNodePtr = std::make_unique<EntityNode>(Entity{});
+        auto* topLevelEntityNode = topLevelEntityNodePtr.get();
 
-        auto* emptyGroupNode = new GroupNode{Group{"empty"}};
-        auto* groupNodeWithEntity = new GroupNode{Group{"group"}};
-        auto* groupedEntityNode = new EntityNode{Entity{}};
-        groupNodeWithEntity->addChild(groupedEntityNode);
+        auto emptyGroupNodePtr = std::make_unique<GroupNode>(Group{"empty"});
+        auto* emptyGroupNode = emptyGroupNodePtr.get();
+        auto groupNodeWithEntityPtr = std::make_unique<GroupNode>(Group{"group"});
+        auto* groupNodeWithEntity = groupNodeWithEntityPtr.get();
+        auto* groupedEntityNode =
+          &groupNodeWithEntity->addChild(std::make_unique<EntityNode>(Entity{}));
 
-        auto* topLevelBrushNode = createBrushNode(map);
-        auto* topLevelPatchNode = createPatchNode();
+        auto topLevelBrushNodePtr = createBrushNode(map);
+        auto* topLevelBrushNode = topLevelBrushNodePtr.get();
+        auto topLevelPatchNodePtr = createPatchNode();
+        auto* topLevelPatchNode = topLevelPatchNodePtr.get();
 
-        auto* topLevelBrushEntityNode = new EntityNode{Entity{}};
-        auto* brushEntityBrushNode = createBrushNode(map);
-        auto* brushEntityPatchNode = createPatchNode();
-        topLevelBrushEntityNode->addChildren(
-          {brushEntityBrushNode, brushEntityPatchNode});
+        auto topLevelBrushEntityNodePtr = std::make_unique<EntityNode>(Entity{});
+        auto* topLevelBrushEntityNode = topLevelBrushEntityNodePtr.get();
+        auto* brushEntityBrushNode =
+          &topLevelBrushEntityNode->addChild(createBrushNode(map));
+        auto* brushEntityPatchNode =
+          &topLevelBrushEntityNode->addChild(createPatchNode());
 
         addNodes(
           map,
-          {{&parentForNodes(map),
-            {topLevelEntityNode,
-             topLevelBrushEntityNode,
-             topLevelBrushNode,
-             topLevelPatchNode,
-             emptyGroupNode,
-             groupNodeWithEntity}}});
+          parentForNodes(map),
+          kdl::vec_from<std::unique_ptr<Node>>(
+            std::move(topLevelEntityNodePtr),
+            std::move(topLevelBrushEntityNodePtr),
+            std::move(topLevelBrushNodePtr),
+            std::move(topLevelPatchNodePtr),
+            std::move(emptyGroupNodePtr),
+            std::move(groupNodeWithEntityPtr)));
 
         deselectAll(map);
 
@@ -393,68 +480,103 @@ TEST_CASE("Map")
 
     SECTION("allBrushes")
     {
-      auto* brushNodeInDefaultLayer = createBrushNode(map, "brushNodeInDefaultLayer");
-      auto* brushNodeInCustomLayer = createBrushNode(map, "brushNodeInCustomLayer");
-      auto* brushNodeInEntity = createBrushNode(map, "brushNodeInEntity");
-      auto* brushNodeInGroup = createBrushNode(map, "brushNodeInGroup");
-      auto* brushNodeInNestedGroup = createBrushNode(map, "brushNodeInNestedGroup");
+      auto& defaultLayerNode = *map.worldNode().defaultLayer();
+      auto* brushNodeInDefaultLayer =
+        addNode(map, defaultLayerNode, createBrushNode(map, "brushNodeInDefaultLayer"));
+      auto* brushEntityNode =
+        addNode(map, defaultLayerNode, std::make_unique<EntityNode>(Entity{}));
+      addNode(map, defaultLayerNode, std::make_unique<EntityNode>(Entity{}));
+      auto* outerGroupNode = addNode(
+        map, defaultLayerNode, std::make_unique<GroupNode>(Group{"outerGroupNode"}));
+      auto* customLayerNode = addNode(
+        map, map.worldNode(), std::make_unique<LayerNode>(Layer{"customLayerNode"}));
 
-      auto* customLayerNode = new LayerNode{Layer{"customLayerNode"}};
-      auto* brushEntityNode = new EntityNode{Entity{}};
-      auto* pointEntityNode = new EntityNode{Entity{}};
-      auto* outerGroupNode = new GroupNode{Group{"outerGroupNode"}};
-      auto* innerGroupNode = new GroupNode{Group{"outerGroupNode"}};
+      auto* brushNodeInCustomLayer =
+        addNode(map, *customLayerNode, createBrushNode(map, "brushNodeInCustomLayer"));
+      auto* innerGroupNode = addNode(
+        map, *outerGroupNode, std::make_unique<GroupNode>(Group{"outerGroupNode"}));
+      auto* brushNodeInGroup =
+        addNode(map, *outerGroupNode, createBrushNode(map, "brushNodeInGroup"));
+      auto* brushNodeInEntity =
+        addNode(map, *brushEntityNode, createBrushNode(map, "brushNodeInEntity"));
 
-      addNodes(
-        map,
-        {{map.worldNode().defaultLayer(),
-          {brushNodeInDefaultLayer, brushEntityNode, pointEntityNode, outerGroupNode}},
-         {&map.worldNode(), {customLayerNode}}});
+      auto* brushNodeInNestedGroup =
+        addNode(map, *innerGroupNode, createBrushNode(map, "brushNodeInNestedGroup"));
 
-      addNodes(
-        map,
-        {
-          {customLayerNode, {brushNodeInCustomLayer}},
-          {outerGroupNode, {innerGroupNode, brushNodeInGroup}},
-          {brushEntityNode, {brushNodeInEntity}},
-        });
-
-      addNodes(map, {{innerGroupNode, {brushNodeInNestedGroup}}});
-
-      const auto getPath = [&](const Node* node) {
-        return node->pathFrom(map.worldNode());
-      };
-      const auto resolvePaths = [&](const auto& paths) {
-        return paths | std::views::transform([&](const auto& path) {
-                 return map.worldNode().resolvePath(path);
-               })
-               | kdl::ranges::to<std::vector>();
+      // the nodes are recreated for every generated value, so the generator yields
+      // indices into this vector instead of the nodes themselves
+      const auto allBrushNodes = std::vector<BrushNode*>{
+        brushNodeInDefaultLayer,
+        brushNodeInCustomLayer,
+        brushNodeInEntity,
+        brushNodeInGroup,
+        brushNodeInNestedGroup,
       };
 
-      using T = std::vector<NodePath>;
+      using T = std::vector<size_t>;
+      const auto indices = GENERATE(values<T>({{}, {0}, {0, 1}, {0, 1, 2}, {3}, {3, 4}}));
 
-      // clang-format off
-      const auto 
-      paths = GENERATE_COPY(values<T>({
-      {},
-      {getPath(brushNodeInDefaultLayer)},
-      {getPath(brushNodeInDefaultLayer), getPath(brushNodeInCustomLayer)},
-      {getPath(brushNodeInDefaultLayer), getPath(brushNodeInCustomLayer), getPath(brushNodeInEntity)},
-      {getPath(brushNodeInGroup)},
-      {getPath(brushNodeInGroup), getPath(brushNodeInNestedGroup)},
-      }));
-      // clang-format on
+      const auto brushNodes =
+        indices
+        | std::views::transform([&](const auto index) { return allBrushNodes[index]; })
+        | kdl::ranges::to<std::vector>();
 
-      const auto nodes = resolvePaths(paths);
-      const auto brushNodes = kdl::vec_static_cast<BrushNode*>(nodes);
-
-      selectNodes(map, nodes);
+      selectNodes(map, kdl::vec_static_cast<Node*>(brushNodes));
 
       CHECK_THAT(map.selection().allBrushes(), UnorderedEquals(brushNodes));
     }
   }
 
-  SECTION("setGamePath reloads model shaders")
+  SECTION("setGamePath reloads the entity models")
+  {
+    auto env = fs::TestEnvironment{};
+    env.createDirectory("game1");
+    env.createDirectory("game2/progs");
+    std::filesystem::copy_file(
+      getFixtureRoot() / "test/mdl/LoadMdlModel/armor.mdl",
+      env.dir() / "game2/progs/armor.mdl");
+    std::filesystem::copy_file(
+      getFixtureRoot() / "test/mdl/Palette/palette.lmp", env.dir() / "game2/palette.lmp");
+    env.createFile(
+      "Test.fgd", R"(@PointClass model("progs/armor.mdl") = item_armor1 : "Armor" [])");
+
+    auto gameConfig = DefaultGameInfo.gameConfig;
+    gameConfig.materialConfig.palette = "palette.lmp";
+
+    auto fixtureConfig = MapFixtureConfig{};
+    fixtureConfig.gameInfo = detail::makeGameInfoFixture(gameConfig, env.dir() / "game1");
+
+    auto fixture = MapFixture{};
+    auto& map = fixture.create(fixtureConfig);
+    setEntityDefinitionFile(
+      map, EntityDefinitionFileSpec::makeExternal(env.dir() / "Test.fgd"));
+
+    const auto* definition =
+      map.assetManager().entityDefinitionManager().definition("item_armor1");
+    REQUIRE(definition != nullptr);
+
+    auto* entityNode = createPointEntity(map, *definition, vm::vec3d{0, 0, 0});
+    REQUIRE(entityNode != nullptr);
+
+    auto gl = gl::TestGl{};
+    const auto processContext = gl::ProcessContext{gl, [](auto, auto) {}};
+
+    // the first game path doesn't contain the model
+    gl::processResourcesSync(map.resourceManager(), processContext);
+    REQUIRE(entityNode->entity().model() != nullptr);
+    REQUIRE(entityNode->entity().model()->data() == nullptr);
+
+    map.setGamePath(env.dir() / "game2");
+    gl::processResourcesSync(map.resourceManager(), processContext);
+
+    // the entity uses the model loaded from the second game path
+    const auto* model = entityNode->entity().model();
+    REQUIRE(model != nullptr);
+    CHECK(model == map.assetManager().entityModelManager().model("progs/armor.mdl"));
+    CHECK(model->data() != nullptr);
+  }
+
+  SECTION("setGamePath reloads the shaders once")
   {
     auto taskManager = createTestTaskManager();
     auto resourceManager = gl::ResourceManager{};
@@ -481,7 +603,9 @@ TEST_CASE("Map")
             getFixtureRoot()
             / "test/mdl/LoadMaterialCollections/shaders/malformed_shader");
 
-          CHECK(logger.countMessages(LogLevel::Warn) > warnCountBefore);
+          // the materials and the models share the shaders, so the malformed shader file
+          // is reported only once
+          CHECK(logger.countMessages(LogLevel::Warn) == warnCountBefore + 1);
         })
       | kdl::transform_error([](const auto& e) { FAIL(e.msg); });
   }
@@ -516,11 +640,11 @@ TEST_CASE("Map")
 
     SECTION("Grouped nodes")
     {
-      auto* entityNode = new EntityNode{Entity{}};
-      auto* brushNode = createBrushNode(map);
-      entityNode->addChild(brushNode);
+      auto entityNodePtr = std::make_unique<EntityNode>(Entity{});
+      auto* entityNode = entityNodePtr.get();
+      auto* brushNode = &entityNode->addChild(createBrushNode(map));
 
-      addNodes(map, {{&parentForNodes(map), {entityNode}}});
+      addNode(map, parentForNodes(map), std::move(entityNodePtr));
       selectNodes(map, {entityNode});
 
       auto* groupNode = groupSelectedNodes(map, "test");
@@ -567,8 +691,7 @@ TEST_CASE("Map")
 
     SECTION("Linked group")
     {
-      auto* brushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {brushNode}}});
+      auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
       selectNodes(map, {brushNode});
 
       auto* groupNode = groupSelectedNodes(map, "test");
@@ -585,8 +708,7 @@ TEST_CASE("Map")
 
     SECTION("Nodes in a linked group")
     {
-      auto* brushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {brushNode}}});
+      auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
       selectNodes(map, {brushNode});
 
       auto* groupNode = groupSelectedNodes(map, "test");
@@ -606,8 +728,7 @@ TEST_CASE("Map")
 
     SECTION("Groups in a linked group")
     {
-      auto* brushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {brushNode}}});
+      auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
       selectNodes(map, {brushNode});
 
       auto* innerGroupNode = groupSelectedNodes(map, "inner");
@@ -633,15 +754,13 @@ TEST_CASE("Map")
 
     SECTION("Nested groups")
     {
-      auto* innerBrushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {innerBrushNode}}});
+      auto* innerBrushNode = addNode(map, parentForNodes(map), createBrushNode(map));
       selectNodes(map, {innerBrushNode});
 
       auto* groupNode = groupSelectedNodes(map, "test");
       REQUIRE(groupNode != nullptr);
 
-      auto* outerBrushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {outerBrushNode}}});
+      auto* outerBrushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
       deselectAll(map);
       selectNodes(map, {groupNode, outerBrushNode});
@@ -671,8 +790,7 @@ TEST_CASE("Map")
         outerBrushNode
       */
 
-      auto* innerBrushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {innerBrushNode}}});
+      auto* innerBrushNode = addNode(map, parentForNodes(map), createBrushNode(map));
       selectNodes(map, {innerBrushNode});
 
       auto* innerGroupNode = groupSelectedNodes(map, "inner");
@@ -686,8 +804,7 @@ TEST_CASE("Map")
 
       const auto linkedInnerBrushNode = getChildAs<BrushNode>(*linkedInnerGroupNode);
 
-      auto* outerBrushNode = createBrushNode(map);
-      addNodes(map, {{&parentForNodes(map), {outerBrushNode}}});
+      auto* outerBrushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
       deselectAll(map);
       selectNodes(map, {innerGroupNode, linkedInnerGroupNode, outerBrushNode});

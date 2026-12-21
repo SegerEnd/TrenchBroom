@@ -60,10 +60,11 @@ void setWorldspawnProperty(Map& map, const std::string& key, const std::string& 
   setProperty(map.worldNode(), key, value);
 }
 
-BrushNode* createBrush(const WorldNode& worldNode)
+std::unique_ptr<BrushNode> createBrush(const WorldNode& worldNode)
 {
   auto builder = BrushBuilder{worldNode.mapFormat(), worldBounds};
-  return new BrushNode{builder.createCube(32.0, "sometex") | kdl::value()};
+  return std::make_unique<BrushNode>(
+    builder.createCube(32.0, "sometex") | kdl::value());
 }
 
 } // namespace
@@ -143,68 +144,63 @@ TEST_CASE("luxelGrid of a brush")
   auto& map = fixture.create(QuakeFixtureConfig);
   auto& worldNode = map.worldNode();
 
-  auto* worldBrushNode = createBrush(worldNode);
-  worldNode.defaultLayer()->addChild(worldBrushNode);
+  auto& defaultLayer = *worldNode.defaultLayer();
+  auto& worldBrushNode = defaultLayer.addChild(createBrush(worldNode));
 
-  auto* entityNode = new EntityNode{Entity{}};
-  auto* entityBrushNode = createBrush(worldNode);
-  entityNode->addChild(entityBrushNode);
-  worldNode.defaultLayer()->addChild(entityNode);
+  auto& entityNode = defaultLayer.addChild(std::make_unique<EntityNode>(Entity{}));
+  auto& entityBrushNode = entityNode.addChild(createBrush(worldNode));
 
   setWorldspawnProperty(map, "_lightmap_scale", "8");
 
   SECTION("a brush of the world is sampled on the layout of the world")
   {
-    CHECK(luxelGrid(*worldBrushNode) == LuxelGrid{8.0f, false});
+    CHECK(luxelGrid(worldBrushNode) == LuxelGrid{8.0f, false});
   }
 
   SECTION("a brush entity which asks for no layout inherits the one of the world")
   {
-    CHECK(luxelGrid(*entityBrushNode) == LuxelGrid{8.0f, false});
+    CHECK(luxelGrid(entityBrushNode) == LuxelGrid{8.0f, false});
   }
 
   SECTION("a brush entity overrides the layout of the world for its own brushes")
   {
-    setProperty(*entityNode, "_world_units_per_luxel", "4");
+    setProperty(entityNode, "_world_units_per_luxel", "4");
 
-    CHECK(luxelGrid(*entityBrushNode) == LuxelGrid{4.0f, true});
-    CHECK(luxelGrid(*worldBrushNode) == LuxelGrid{8.0f, false});
+    CHECK(luxelGrid(entityBrushNode) == LuxelGrid{4.0f, true});
+    CHECK(luxelGrid(worldBrushNode) == LuxelGrid{8.0f, false});
   }
 
   SECTION("a size the compilers reject falls back to the layout of the world")
   {
-    setProperty(*entityNode, "_world_units_per_luxel", "0");
+    setProperty(entityNode, "_world_units_per_luxel", "0");
 
-    CHECK(luxelGrid(*entityBrushNode) == LuxelGrid{8.0f, false});
+    CHECK(luxelGrid(entityBrushNode) == LuxelGrid{8.0f, false});
   }
 
   SECTION("a group carries no layout of its own, so its brushes are the world's")
   {
-    auto* groupNode = new GroupNode{Group{"somegroup"}};
-    auto* groupedBrushNode = createBrush(worldNode);
-    groupNode->addChild(groupedBrushNode);
-    worldNode.defaultLayer()->addChild(groupNode);
+    auto& groupNode =
+      defaultLayer.addChild(std::make_unique<GroupNode>(Group{"somegroup"}));
+    auto& groupedBrushNode = groupNode.addChild(createBrush(worldNode));
 
-    CHECK(luxelGrid(*groupedBrushNode) == LuxelGrid{8.0f, false});
+    CHECK(luxelGrid(groupedBrushNode) == LuxelGrid{8.0f, false});
   }
 
   SECTION("a brush entity in a group still chooses the layout of its own brushes")
   {
-    auto* groupNode = new GroupNode{Group{"somegroup"}};
-    auto* groupedEntityNode = new EntityNode{Entity{}};
-    auto* groupedBrushNode = createBrush(worldNode);
-    groupedEntityNode->addChild(groupedBrushNode);
-    groupNode->addChild(groupedEntityNode);
-    worldNode.defaultLayer()->addChild(groupNode);
+    auto& groupNode =
+      defaultLayer.addChild(std::make_unique<GroupNode>(Group{"somegroup"}));
+    auto& groupedEntityNode = groupNode.addChild(std::make_unique<EntityNode>(Entity{}));
+    auto& groupedBrushNode = groupedEntityNode.addChild(createBrush(worldNode));
 
-    setProperty(*groupedEntityNode, "_world_units_per_luxel", "4");
+    setProperty(groupedEntityNode, "_world_units_per_luxel", "4");
 
-    CHECK(luxelGrid(*groupedBrushNode) == LuxelGrid{4.0f, true});
+    CHECK(luxelGrid(groupedBrushNode) == LuxelGrid{4.0f, true});
   }
 
   SECTION("a brush which is in no map at all gets the layout the compilers default to")
   {
-    const auto detachedBrushNode = std::unique_ptr<BrushNode>{createBrush(worldNode)};
+    const auto detachedBrushNode = createBrush(worldNode);
 
     CHECK(luxelGrid(*detachedBrushNode) == LuxelGrid{});
   }

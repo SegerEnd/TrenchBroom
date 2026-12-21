@@ -18,8 +18,8 @@
  */
 
 #include "gl/Material.h"
-#include "gl/MaterialManager.h"
 #include "gl/TextureResource.h"
+#include "mdl/AssetManager.h"
 #include "mdl/Brush.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
@@ -34,11 +34,14 @@
 #include "mdl/Map_Geometry.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
+#include "mdl/MaterialManager.h"
 #include "mdl/PatchNode.h"
+#include "mdl/TagManager.h"
 #include "mdl/TagMatcher.h"
 #include "mdl/TestFactory.h"
 #include "mdl/UpdateBrushFaceAttributes.h"
 
+#include "kd/flat_set.h"
 #include "kd/vector_utils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -70,8 +73,7 @@ TEST_CASE("Map_TagManagement")
   const auto materialMatch = std::string{"some_material"};
   const auto materialPatternMatch = std::string{"*er_material"};
   const auto singleParamMatch = std::string{"parm2"};
-  const auto multiParamsMatch =
-    kdl::vector_set<std::string>{"some_parm", "parm1", "parm3"};
+  const auto multiParamsMatch = kdl::flat_set<std::string>{"some_parm", "parm1", "parm3"};
 
   auto fixtureConfig = MapFixtureConfig{};
   fixtureConfig.gameInfo.gameConfig.smartTags = {
@@ -114,14 +116,14 @@ TEST_CASE("Map_TagManagement")
   auto fixture = MapFixture{};
   auto& map = fixture.create(fixtureConfig);
 
-  map.entityDefinitionManager().setDefinitions({
+  map.assetManager().entityDefinitionManager().setDefinitions({
     {"brush_entity", Color{}, "this is a brush entity", {}},
   });
 
   const auto* brushEntityDefinition =
-    map.entityDefinitionManager().definition("brush_entity");
+    map.assetManager().entityDefinitionManager().definition("brush_entity");
 
-  auto& materialManager = map.materialManager();
+  auto& materialManager = map.assetManager().materialManager();
   {
     auto materialA =
       gl::Material{"some_material", gl::createTextureResource(gl::Texture{16, 16})};
@@ -131,7 +133,7 @@ TEST_CASE("Map_TagManagement")
       "yet_another_material", gl::createTextureResource(gl::Texture{64, 64})};
 
     const auto singleParam = std::string{"some_parm"};
-    const auto multiParams = std::set<std::string>{"parm1", "parm2"};
+    const auto multiParams = kdl::flat_set<std::string>{"parm1", "parm2"};
 
     materialA.setSurfaceParms({singleParam});
     materialB.setSurfaceParms(multiParams);
@@ -148,38 +150,40 @@ TEST_CASE("Map_TagManagement")
   auto* materialB = materialManager.material("other_material");
   auto* materialC = materialManager.material("yet_another_material");
 
+  const auto& tagManager = map.tagManager();
+
   SECTION("registerSmartTags")
   {
-    CHECK(map.isRegisteredSmartTag("material"));
-    CHECK(map.smartTag("material").index() == 0u);
-    CHECK(map.smartTag("material").type() == 1u);
+    CHECK(tagManager.isRegisteredSmartTag("material"));
+    CHECK(tagManager.smartTag("material").index() == 0u);
+    CHECK(tagManager.smartTag("material").type() == 1u);
 
-    CHECK(map.isRegisteredSmartTag("materialPattern"));
-    CHECK(map.smartTag("materialPattern").index() == 1u);
-    CHECK(map.smartTag("materialPattern").type() == 2u);
+    CHECK(tagManager.isRegisteredSmartTag("materialPattern"));
+    CHECK(tagManager.smartTag("materialPattern").index() == 1u);
+    CHECK(tagManager.smartTag("materialPattern").type() == 2u);
 
-    CHECK(map.isRegisteredSmartTag("surfaceparm_single"));
-    CHECK(map.smartTag("surfaceparm_single").index() == 2u);
-    CHECK(map.smartTag("surfaceparm_single").type() == 4u);
+    CHECK(tagManager.isRegisteredSmartTag("surfaceparm_single"));
+    CHECK(tagManager.smartTag("surfaceparm_single").index() == 2u);
+    CHECK(tagManager.smartTag("surfaceparm_single").type() == 4u);
 
-    CHECK(map.isRegisteredSmartTag("surfaceparm_multi"));
-    CHECK(map.smartTag("surfaceparm_multi").index() == 3u);
-    CHECK(map.smartTag("surfaceparm_multi").type() == 8u);
+    CHECK(tagManager.isRegisteredSmartTag("surfaceparm_multi"));
+    CHECK(tagManager.smartTag("surfaceparm_multi").index() == 3u);
+    CHECK(tagManager.smartTag("surfaceparm_multi").type() == 8u);
 
-    CHECK(map.isRegisteredSmartTag("contentflags"));
-    CHECK(map.smartTag("contentflags").index() == 4u);
-    CHECK(map.smartTag("contentflags").type() == 16u);
+    CHECK(tagManager.isRegisteredSmartTag("contentflags"));
+    CHECK(tagManager.smartTag("contentflags").index() == 4u);
+    CHECK(tagManager.smartTag("contentflags").type() == 16u);
 
-    CHECK(map.isRegisteredSmartTag("surfaceflags"));
-    CHECK(map.smartTag("surfaceflags").index() == 5u);
-    CHECK(map.smartTag("surfaceflags").type() == 32u);
+    CHECK(tagManager.isRegisteredSmartTag("surfaceflags"));
+    CHECK(tagManager.smartTag("surfaceflags").index() == 5u);
+    CHECK(tagManager.smartTag("surfaceflags").type() == 32u);
 
-    CHECK(map.isRegisteredSmartTag("entity"));
-    CHECK(map.smartTag("entity").index() == 6u);
-    CHECK(map.smartTag("entity").type() == 64u);
+    CHECK(tagManager.isRegisteredSmartTag("entity"));
+    CHECK(tagManager.smartTag("entity").index() == 6u);
+    CHECK(tagManager.smartTag("entity").type() == 64u);
 
-    CHECK(!map.isRegisteredSmartTag(""));
-    CHECK(!map.isRegisteredSmartTag("asdf"));
+    CHECK(!tagManager.isRegisteredSmartTag(""));
+    CHECK(!tagManager.isRegisteredSmartTag("asdf"));
   }
 
   SECTION("registerSmartTags checks duplicate tags")
@@ -202,18 +206,52 @@ TEST_CASE("Map_TagManagement")
     CHECK_THROWS_AS(fixture.create(fixtureConfigWithDuplicateTags), std::logic_error);
   }
 
+  SECTION("smartTags orders tags naturally")
+  {
+    auto fixtureConfigWithNumberedTags = MapFixtureConfig{};
+    fixtureConfigWithNumberedTags.gameInfo.gameConfig.smartTags = {
+      SmartTag{
+        "tag10",
+        {},
+        std::make_unique<MaterialNameTagMatcher>("some_material"),
+      },
+      SmartTag{
+        "tag9",
+        {},
+        std::make_unique<MaterialNameTagMatcher>("some_material"),
+      },
+      SmartTag{
+        "tag2",
+        {},
+        std::make_unique<MaterialNameTagMatcher>("some_material"),
+      },
+    };
+
+    auto& numberedMap = fixture.create(fixtureConfigWithNumberedTags);
+
+    auto tagNames = std::vector<std::string>{};
+    for (const auto& tag : numberedMap.tagManager().smartTags())
+    {
+      tagNames.push_back(tag.name());
+    }
+
+    // A plain lexicographic sort would order these as tag10, tag2, tag9.
+    CHECK(tagNames == std::vector<std::string>{"tag2", "tag9", "tag10"});
+  }
+
   SECTION("addNodes initializes brush tags")
   {
-    auto* entityNode = new EntityNode{Entity{{
-      {"classname", "brush_entity"},
-    }}};
-    addNodes(map, {{&parentForNodes(map), {entityNode}}});
+    auto* entityNode = addNode(
+      map,
+      parentForNodes(map),
+      std::make_unique<EntityNode>(Entity{{
+        {"classname", "brush_entity"},
+      }}));
     REQUIRE(entityNode->entity().definition() == brushEntityDefinition);
 
-    auto* brush = createBrushNode(map, "some_material");
-    addNodes(map, {{entityNode, {brush}}});
+    auto* brush = addNode(map, *entityNode, createBrushNode(map, "some_material"));
 
-    const auto& tag = map.smartTag("entity");
+    const auto& tag = tagManager.smartTag("entity");
     CHECK(brush->hasTag(tag));
   }
 
@@ -221,28 +259,29 @@ TEST_CASE("Map_TagManagement")
   {
     SECTION("Brush tags")
     {
-      auto* entityNode = new EntityNode{Entity{{
-        {"classname", "brush_entity"},
-      }}};
-      addNodes(map, {{&parentForNodes(map), {entityNode}}});
+      auto* entityNode = addNode(
+        map,
+        parentForNodes(map),
+        std::make_unique<EntityNode>(Entity{{
+          {"classname", "brush_entity"},
+        }}));
       REQUIRE(entityNode->entity().definition() == brushEntityDefinition);
 
-      auto* brush = createBrushNode(map, "some_material");
-      addNodes(map, {{entityNode, {brush}}});
+      auto* brush = addNode(map, *entityNode, createBrushNode(map, "some_material"));
 
       removeNodes(map, {brush});
 
-      const auto& tag = map.smartTag("entity");
+      const auto& tag = tagManager.smartTag("entity");
       CHECK(!brush->hasTag(tag));
     }
 
     SECTION("Brush face tags")
     {
-      auto* brushNodeWithTags = createBrushNode(map, "some_material");
-      addNodes(map, {{&parentForNodes(map), {brushNodeWithTags}}});
+      auto* brushNodeWithTags =
+        addNode(map, parentForNodes(map), createBrushNode(map, "some_material"));
       removeNodes(map, {brushNodeWithTags});
 
-      const auto& tag = map.smartTag("material");
+      const auto& tag = tagManager.smartTag("material");
       for (const auto& face : brushNodeWithTags->brush().faces())
       {
         CHECK(!face.hasTag(tag));
@@ -254,16 +293,18 @@ TEST_CASE("Map_TagManagement")
   {
     SECTION("Reparent from world to entity")
     {
-      auto* brushNode = createBrushNode(map, "some_material");
-      addNodes(map, {{&parentForNodes(map), {brushNode}}});
+      auto* brushNode =
+        addNode(map, parentForNodes(map), createBrushNode(map, "some_material"));
 
-      auto* entityNode = new EntityNode{Entity{{
-        {"classname", "brush_entity"},
-      }}};
-      addNodes(map, {{&parentForNodes(map), {entityNode}}});
+      auto* entityNode = addNode(
+        map,
+        parentForNodes(map),
+        std::make_unique<EntityNode>(Entity{{
+          {"classname", "brush_entity"},
+        }}));
       REQUIRE(entityNode->entity().definition() == brushEntityDefinition);
 
-      const auto& tag = map.smartTag("entity");
+      const auto& tag = tagManager.smartTag("entity");
       CHECK(!brushNode->hasTag(tag));
 
       reparentNodes(map, {{entityNode, {brushNode}}});
@@ -272,19 +313,25 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("Reparent between entities")
     {
-      auto* lightEntityNode = new EntityNode{Entity{{
+      auto lightEntityNodePtr = std::make_unique<EntityNode>(Entity{{
         {"classname", "brush_entity"},
-      }}};
-      auto* otherEntityNode = new EntityNode{Entity{{
+      }});
+      auto* lightEntityNode = lightEntityNodePtr.get();
+      auto otherEntityNodePtr = std::make_unique<EntityNode>(Entity{{
         {"classname", "other"},
-      }}};
-      addNodes(map, {{&parentForNodes(map), {lightEntityNode, otherEntityNode}}});
+      }});
+      auto* otherEntityNode = otherEntityNodePtr.get();
+      addNodes(
+        map,
+        parentForNodes(map),
+        kdl::vec_from<std::unique_ptr<Node>>(
+          std::move(lightEntityNodePtr), std::move(otherEntityNodePtr)));
       REQUIRE(lightEntityNode->entity().definition() == brushEntityDefinition);
 
-      auto* brushNode = createBrushNode(map, "some_material");
-      addNodes(map, {{otherEntityNode, {brushNode}}});
+      auto* brushNode =
+        addNode(map, *otherEntityNode, createBrushNode(map, "some_material"));
 
-      const auto& tag = map.smartTag("entity");
+      const auto& tag = tagManager.smartTag("entity");
       CHECK(!brushNode->hasTag(tag));
 
       reparentNodes(map, {{lightEntityNode, {brushNode}}});
@@ -294,15 +341,17 @@ TEST_CASE("Map_TagManagement")
 
   SECTION("setEntityProperty updates tags")
   {
-    auto* lightEntityNode = new EntityNode{Entity{{
-      {"classname", "asdf"},
-    }}};
-    addNodes(map, {{&parentForNodes(map), {lightEntityNode}}});
+    auto* lightEntityNode = addNode(
+      map,
+      parentForNodes(map),
+      std::make_unique<EntityNode>(Entity{{
+        {"classname", "asdf"},
+      }}));
 
-    auto* brushNode = createBrushNode(map, "some_material");
-    addNodes(map, {{lightEntityNode, {brushNode}}});
+    auto* brushNode =
+      addNode(map, *lightEntityNode, createBrushNode(map, "some_material"));
 
-    const auto& tag = map.smartTag("entity");
+    const auto& tag = tagManager.smartTag("entity");
     CHECK(!brushNode->hasTag(tag));
 
     selectNodes(map, {lightEntityNode});
@@ -314,12 +363,11 @@ TEST_CASE("Map_TagManagement")
 
   SECTION("setBrushFaceAttributes updates tags")
   {
-    auto* brushNode = createBrushNode(map, "asdf");
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map, "asdf"));
 
-    const auto& tag = map.smartTag("contentflags");
+    const auto& tag = tagManager.smartTag("contentflags");
 
-    const auto faceHandle = BrushFaceHandle{brushNode, 0u};
+    const auto faceHandle = BrushFaceHandle{*brushNode, 0u};
     CHECK(!faceHandle.face().hasTag(tag));
 
     selectBrushFaces(map, {faceHandle});
@@ -340,11 +388,11 @@ TEST_CASE("Map_TagManagement")
   {
     SECTION("matches")
     {
-      auto nodeA = std::unique_ptr<BrushNode>{createBrushNode(map, materialA->name())};
-      auto nodeB = std::unique_ptr<BrushNode>{createBrushNode(map, materialB->name())};
-      auto nodeC = std::unique_ptr<BrushNode>{createBrushNode(map, materialC->name())};
-      const auto& tag = map.smartTag("material");
-      const auto& patternTag = map.smartTag("materialPattern");
+      auto nodeA = createBrushNode(map, materialA->name());
+      auto nodeB = createBrushNode(map, materialB->name());
+      auto nodeC = createBrushNode(map, materialC->name());
+      const auto& tag = tagManager.smartTag("material");
+      const auto& patternTag = tagManager.smartTag("materialPattern");
       for (const auto& face : nodeA->brush().faces())
       {
         CHECK(tag.matches(face));
@@ -364,13 +412,13 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("enable")
     {
-      auto* nonMatchingBrushNode = createBrushNode(map, "asdf");
-      addNodes(map, {{&parentForNodes(map), {nonMatchingBrushNode}}});
+      auto* nonMatchingBrushNode =
+        addNode(map, parentForNodes(map), createBrushNode(map, "asdf"));
 
-      const auto& tag = map.smartTag("material");
+      const auto& tag = tagManager.smartTag("material");
       CHECK(tag.canEnable());
 
-      const auto faceHandle = BrushFaceHandle{nonMatchingBrushNode, 0u};
+      const auto faceHandle = BrushFaceHandle{*nonMatchingBrushNode, 0u};
       CHECK(!tag.matches(faceHandle.face()));
 
       selectBrushFaces(map, {faceHandle});
@@ -383,7 +431,7 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("disable")
     {
-      const auto& tag = map.smartTag("material");
+      const auto& tag = tagManager.smartTag("material");
       CHECK(!tag.canDisable());
     }
   }
@@ -392,9 +440,9 @@ TEST_CASE("Map_TagManagement")
   {
     // the lighting preview shows the faces of a compiled map, which carry no tags of
     // their own, so it asks the tags about a material or a classname directly
-    const auto& materialTag = map.smartTag("material");
-    const auto& patternTag = map.smartTag("materialPattern");
-    const auto& entityTag = map.smartTag("entity");
+    const auto& materialTag = tagManager.smartTag("material");
+    const auto& patternTag = tagManager.smartTag("materialPattern");
+    const auto& entityTag = tagManager.smartTag("entity");
 
     SECTION("matchesMaterial")
     {
@@ -424,29 +472,26 @@ TEST_CASE("Map_TagManagement")
   {
     SECTION("matches")
     {
-      auto nodeA =
-        std::unique_ptr<BrushNode>{createBrushNode(map, materialA->name(), [&](auto& b) {
-          for (auto& face : b.faces())
-          {
-            face.setMaterial(materialA);
-          }
-        })};
-      auto nodeB =
-        std::unique_ptr<BrushNode>{createBrushNode(map, materialB->name(), [&](auto& b) {
-          for (auto& face : b.faces())
-          {
-            face.setMaterial(materialB);
-          }
-        })};
-      auto nodeC =
-        std::unique_ptr<BrushNode>{createBrushNode(map, materialC->name(), [&](auto& b) {
-          for (auto& face : b.faces())
-          {
-            face.setMaterial(materialC);
-          }
-        })};
-      const auto& singleTag = map.smartTag("surfaceparm_single");
-      const auto& multiTag = map.smartTag("surfaceparm_multi");
+      auto nodeA = createBrushNode(map, materialA->name(), [&](auto& b) {
+        for (auto& face : b.faces())
+        {
+          face.setMaterial(materialA);
+        }
+      });
+      auto nodeB = createBrushNode(map, materialB->name(), [&](auto& b) {
+        for (auto& face : b.faces())
+        {
+          face.setMaterial(materialB);
+        }
+      });
+      auto nodeC = createBrushNode(map, materialC->name(), [&](auto& b) {
+        for (auto& face : b.faces())
+        {
+          face.setMaterial(materialC);
+        }
+      });
+      const auto& singleTag = tagManager.smartTag("surfaceparm_single");
+      const auto& multiTag = tagManager.smartTag("surfaceparm_multi");
       for (const auto& face : nodeA->brush().faces())
       {
         CHECK(!singleTag.matches(face));
@@ -466,13 +511,13 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("enable")
     {
-      auto* nonMatchingBrushNode = createBrushNode(map, "asdf");
-      addNodes(map, {{&parentForNodes(map), {nonMatchingBrushNode}}});
+      auto* nonMatchingBrushNode =
+        addNode(map, parentForNodes(map), createBrushNode(map, "asdf"));
 
-      const auto& tag = map.smartTag("surfaceparm_single");
+      const auto& tag = tagManager.smartTag("surfaceparm_single");
       CHECK(tag.canEnable());
 
-      const auto faceHandle = BrushFaceHandle{nonMatchingBrushNode, 0u};
+      const auto faceHandle = BrushFaceHandle{*nonMatchingBrushNode, 0u};
       CHECK(!tag.matches(faceHandle.face()));
 
       selectBrushFaces(map, {faceHandle});
@@ -485,7 +530,7 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("disable")
     {
-      const auto& tag = map.smartTag("surfaceparm_single");
+      const auto& tag = tagManager.smartTag("surfaceparm_single");
       CHECK(!tag.canDisable());
     }
   }
@@ -494,22 +539,20 @@ TEST_CASE("Map_TagManagement")
   {
     SECTION("matches")
     {
-      auto matchingBrushNode =
-        std::unique_ptr<BrushNode>{createBrushNode(map, "asdf", [](auto& b) {
-          for (auto& face : b.faces())
-          {
-            face.setSurfaceAttributes({.contents = 1});
-          }
-        })};
-      auto nonMatchingBrushNode =
-        std::unique_ptr<BrushNode>{createBrushNode(map, "asdf", [](auto& b) {
-          for (auto& face : b.faces())
-          {
-            face.setSurfaceAttributes({.contents = 2});
-          }
-        })};
+      auto matchingBrushNode = createBrushNode(map, "asdf", [](auto& b) {
+        for (auto& face : b.faces())
+        {
+          face.setSurfaceAttributes({.contents = 1});
+        }
+      });
+      auto nonMatchingBrushNode = createBrushNode(map, "asdf", [](auto& b) {
+        for (auto& face : b.faces())
+        {
+          face.setSurfaceAttributes({.contents = 2});
+        }
+      });
 
-      const auto& tag = map.smartTag("contentflags");
+      const auto& tag = tagManager.smartTag("contentflags");
       for (const auto& face : matchingBrushNode->brush().faces())
       {
         CHECK(tag.matches(face));
@@ -522,13 +565,13 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("enable")
     {
-      auto* nonMatchingBrushNode = createBrushNode(map, "asdf");
-      addNodes(map, {{&parentForNodes(map), {nonMatchingBrushNode}}});
+      auto* nonMatchingBrushNode =
+        addNode(map, parentForNodes(map), createBrushNode(map, "asdf"));
 
-      const auto& tag = map.smartTag("contentflags");
+      const auto& tag = tagManager.smartTag("contentflags");
       CHECK(tag.canEnable());
 
-      const auto faceHandle = BrushFaceHandle{nonMatchingBrushNode, 0u};
+      const auto faceHandle = BrushFaceHandle{*nonMatchingBrushNode, 0u};
       CHECK(!tag.matches(faceHandle.face()));
 
       selectBrushFaces(map, {faceHandle});
@@ -541,19 +584,19 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("disable")
     {
-      auto* matchingBrushNode = createBrushNode(map, "asdf", [](auto& b) {
-        for (auto& face : b.faces())
-        {
-          face.setSurfaceAttributes({.contents = 1});
-        }
-      });
 
-      addNodes(map, {{&parentForNodes(map), {matchingBrushNode}}});
+      auto* matchingBrushNode =
+        addNode(map, parentForNodes(map), createBrushNode(map, "asdf", [](auto& b) {
+                  for (auto& face : b.faces())
+                  {
+                    face.setSurfaceAttributes({.contents = 1});
+                  }
+                }));
 
-      const auto& tag = map.smartTag("contentflags");
+      const auto& tag = tagManager.smartTag("contentflags");
       CHECK(tag.canDisable());
 
-      const auto faceHandle = BrushFaceHandle{matchingBrushNode, 0u};
+      const auto faceHandle = BrushFaceHandle{*matchingBrushNode, 0u};
       CHECK(tag.matches(faceHandle.face()));
 
       selectBrushFaces(map, {faceHandle});
@@ -569,22 +612,20 @@ TEST_CASE("Map_TagManagement")
   {
     SECTION("matches")
     {
-      auto matchingBrushNode =
-        std::unique_ptr<BrushNode>{createBrushNode(map, "asdf", [](auto& b) {
-          for (auto& face : b.faces())
-          {
-            face.setSurfaceAttributes({.flags = 1});
-          }
-        })};
-      auto nonMatchingBrushNode =
-        std::unique_ptr<BrushNode>{createBrushNode(map, "asdf", [](auto& b) {
-          for (auto& face : b.faces())
-          {
-            face.setSurfaceAttributes({.flags = 2});
-          }
-        })};
+      auto matchingBrushNode = createBrushNode(map, "asdf", [](auto& b) {
+        for (auto& face : b.faces())
+        {
+          face.setSurfaceAttributes({.flags = 1});
+        }
+      });
+      auto nonMatchingBrushNode = createBrushNode(map, "asdf", [](auto& b) {
+        for (auto& face : b.faces())
+        {
+          face.setSurfaceAttributes({.flags = 2});
+        }
+      });
 
-      const auto& tag = map.smartTag("surfaceflags");
+      const auto& tag = tagManager.smartTag("surfaceflags");
       for (const auto& face : matchingBrushNode->brush().faces())
       {
         CHECK(tag.matches(face));
@@ -597,13 +638,13 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("enable")
     {
-      auto* nonMatchingBrushNode = createBrushNode(map, "asdf");
-      addNodes(map, {{&parentForNodes(map), {nonMatchingBrushNode}}});
+      auto* nonMatchingBrushNode =
+        addNode(map, parentForNodes(map), createBrushNode(map, "asdf"));
 
-      const auto& tag = map.smartTag("surfaceflags");
+      const auto& tag = tagManager.smartTag("surfaceflags");
       CHECK(tag.canEnable());
 
-      const auto faceHandle = BrushFaceHandle{nonMatchingBrushNode, 0u};
+      const auto faceHandle = BrushFaceHandle{*nonMatchingBrushNode, 0u};
       CHECK(!tag.matches(faceHandle.face()));
 
       selectBrushFaces(map, {faceHandle});
@@ -616,19 +657,19 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("disable")
     {
-      auto* matchingBrushNode = createBrushNode(map, "asdf", [](auto& b) {
-        for (auto& face : b.faces())
-        {
-          face.setSurfaceAttributes({.flags = 1});
-        }
-      });
 
-      addNodes(map, {{&parentForNodes(map), {matchingBrushNode}}});
+      auto* matchingBrushNode =
+        addNode(map, parentForNodes(map), createBrushNode(map, "asdf", [](auto& b) {
+                  for (auto& face : b.faces())
+                  {
+                    face.setSurfaceAttributes({.flags = 1});
+                  }
+                }));
 
-      const auto& tag = map.smartTag("surfaceflags");
+      const auto& tag = tagManager.smartTag("surfaceflags");
       CHECK(tag.canDisable());
 
-      const auto faceHandle = BrushFaceHandle{matchingBrushNode, 0u};
+      const auto faceHandle = BrushFaceHandle{*matchingBrushNode, 0u};
       CHECK(tag.matches(faceHandle.face()));
 
       selectBrushFaces(map, {faceHandle});
@@ -644,21 +685,18 @@ TEST_CASE("Map_TagManagement")
   {
     SECTION("matches")
     {
-      auto* matchingBrushNode = createBrushNode(map, "asdf");
-      auto* nonMatchingBrushNode = createBrushNode(map, "asdf");
-
-      auto* matchingPatchNode = createPatchNode();
-      auto* nonMatchingPatchNode = createPatchNode();
-
       auto matchingEntity =
         std::make_unique<EntityNode>(Entity{{{"classname", "brush_entity"}}});
-      matchingEntity->addChildren({matchingBrushNode, matchingPatchNode});
+      auto* matchingBrushNode = &matchingEntity->addChild(createBrushNode(map, "asdf"));
+      auto* matchingPatchNode = &matchingEntity->addChild(createPatchNode());
 
       auto nonMatchingEntity =
         std::make_unique<EntityNode>(Entity{{{"classname", "something"}}});
-      nonMatchingEntity->addChildren({nonMatchingBrushNode, nonMatchingPatchNode});
+      auto* nonMatchingBrushNode =
+        &nonMatchingEntity->addChild(createBrushNode(map, "asdf"));
+      auto* nonMatchingPatchNode = &nonMatchingEntity->addChild(createPatchNode());
 
-      const auto& tag = map.smartTag("entity");
+      const auto& tag = tagManager.smartTag("entity");
       CHECK(tag.matches(*matchingBrushNode));
       CHECK(tag.matches(*matchingPatchNode));
       CHECK(!tag.matches(*nonMatchingBrushNode));
@@ -667,11 +705,17 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("enable")
     {
-      auto* patchNode = createPatchNode();
-      auto* brushNode = createBrushNode(map, "asdf");
-      addNodes(map, {{&parentForNodes(map), {brushNode, patchNode}}});
+      auto patchNodePtr = createPatchNode();
+      auto* patchNode = patchNodePtr.get();
+      auto brushNodePtr = createBrushNode(map, "asdf");
+      auto* brushNode = brushNodePtr.get();
+      addNodes(
+        map,
+        parentForNodes(map),
+        kdl::vec_from<std::unique_ptr<Node>>(
+          std::move(brushNodePtr), std::move(patchNodePtr)));
 
-      const auto& tag = map.smartTag("entity");
+      const auto& tag = tagManager.smartTag("entity");
       CHECK(!tag.matches(*brushNode));
       CHECK(!tag.matches(*patchNode));
 
@@ -687,8 +731,8 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("enable sets patch material")
     {
-      auto* patchNode = createPatchNode("some_material");
-      addNodes(map, {{&parentForNodes(map), {patchNode}}});
+      auto* patchNode =
+        addNode(map, parentForNodes(map), createPatchNode("some_material"));
       selectNodes(map, {patchNode});
 
       const auto matcherWithMaterial =
@@ -701,17 +745,18 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("enable retains entity properties")
     {
-      auto* brushNode = createBrushNode(map, "asdf");
 
-      auto* oldEntity = new EntityNode{Entity{{
-        {"classname", "something"},
-        {"some_attr", "some_value"},
-      }}};
 
-      addNodes(map, {{&parentForNodes(map), {oldEntity}}});
-      addNodes(map, {{oldEntity, {brushNode}}});
+      auto* oldEntity = addNode(
+        map,
+        parentForNodes(map),
+        std::make_unique<EntityNode>(Entity{{
+          {"classname", "something"},
+          {"some_attr", "some_value"},
+        }}));
+      auto* brushNode = addNode(map, *oldEntity, createBrushNode(map, "asdf"));
 
-      const auto& tag = map.smartTag("entity");
+      const auto& tag = tagManager.smartTag("entity");
       selectNodes(map, {brushNode});
 
       auto callback = TestCallback{0};
@@ -728,17 +773,18 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("disable")
     {
-      auto* brushNode = createBrushNode(map, "asdf");
 
-      auto* oldEntityNode = new EntityNode{Entity{{
-        {"classname", "brush_entity"},
-      }}};
 
-      addNodes(map, {{&parentForNodes(map), {oldEntityNode}}});
-      addNodes(map, {{oldEntityNode, {brushNode}}});
+      auto* oldEntityNode = addNode(
+        map,
+        parentForNodes(map),
+        std::make_unique<EntityNode>(Entity{{
+          {"classname", "brush_entity"},
+        }}));
+      auto* brushNode = addNode(map, *oldEntityNode, createBrushNode(map, "asdf"));
       REQUIRE(oldEntityNode->entity().definition() == brushEntityDefinition);
 
-      const auto& tag = map.smartTag("entity");
+      const auto& tag = tagManager.smartTag("entity");
       CHECK(tag.matches(*brushNode));
 
       CHECK(tag.canDisable());
@@ -752,17 +798,18 @@ TEST_CASE("Map_TagManagement")
 
     SECTION("disable (patch)")
     {
-      auto* patchNode = createPatchNode();
 
-      auto* oldEntityNode = new EntityNode{Entity{{
-        {"classname", "brush_entity"},
-      }}};
 
-      addNodes(map, {{&parentForNodes(map), {oldEntityNode}}});
-      addNodes(map, {{oldEntityNode, {patchNode}}});
+      auto* oldEntityNode = addNode(
+        map,
+        parentForNodes(map),
+        std::make_unique<EntityNode>(Entity{{
+          {"classname", "brush_entity"},
+        }}));
+      auto* patchNode = addNode(map, *oldEntityNode, createPatchNode());
       REQUIRE(oldEntityNode->entity().definition() == brushEntityDefinition);
 
-      const auto& tag = map.smartTag("entity");
+      const auto& tag = tagManager.smartTag("entity");
       CHECK(tag.matches(*patchNode));
 
       CHECK(tag.canDisable());

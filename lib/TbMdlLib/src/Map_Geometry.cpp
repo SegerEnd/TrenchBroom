@@ -48,6 +48,7 @@
 #include "mdl/Transaction.h"
 #include "mdl/WorldNode.h"
 
+#include "kd/flat_map.h"
 #include "kd/overload.h"
 #include "kd/ranges/as_rvalue_view.h"
 #include "kd/ranges/to.h"
@@ -57,6 +58,7 @@
 #include "kd/task_manager.h"
 #include "kd/vector_utils.h"
 
+#include <algorithm>
 #include <ranges>
 
 namespace tb::mdl
@@ -71,6 +73,13 @@ bool transformSelection(
   {
     const auto selectedVertexPositions =
       VertexHandle::getPositions(map.nodeHandles().selectedHandles<VertexHandle>());
+    const auto isMoved = [&](const auto& position) {
+      return !vm::is_equal(transformation * position, position, vm::Cd::almost_zero());
+    };
+    if (!std::ranges::any_of(selectedVertexPositions, isMoved))
+    {
+      return true;
+    }
     return transformVertices(map, selectedVertexPositions, transformation).success;
   }
 
@@ -225,6 +234,47 @@ bool flipSelection(mdl::Map& map, const vm::vec3d& center, const vm::axis::type 
                               * vm::mirror_matrix<double>(axis)
                               * vm::translation_matrix(-center);
   return transformSelection(map, "Flip Objects", transformation);
+}
+
+std::optional<vm::bbox3d> transformationBounds(const Map& map)
+{
+  const auto& selectionBounds = map.selectionBounds();
+  if (!selectionBounds || !map.nodeHandles().anyHandleSelected<VertexHandle>())
+  {
+    return selectionBounds;
+  }
+
+  const auto vertexPositions =
+    VertexHandle::getPositions(map.nodeHandles().selectedHandles<VertexHandle>());
+  auto bounds = *vm::bbox3d::build(vertexPositions);
+
+  const auto containsSelectedVertex = [&](const BrushNode* brushNode) {
+    return std::ranges::any_of(vertexPositions, [&](const auto& position) {
+      return brushNode->brush().hasVertex(position);
+    });
+  };
+  const auto brushBounds =
+    vm::bbox3d::build(
+      map.selection().brushes | std::views::filter(containsSelectedVertex)
+      | std::views::transform(&BrushNode::logicalBounds))
+      .value_or(*selectionBounds);
+
+  for (size_t i = 0; i < 3; ++i)
+  {
+    if (vm::is_zero(bounds.size()[i], vm::Cd::almost_zero()))
+    {
+      if (bounds.min[i] - brushBounds.min[i] >= brushBounds.max[i] - bounds.max[i])
+      {
+        bounds.min[i] = brushBounds.min[i];
+      }
+      else
+      {
+        bounds.max[i] = brushBounds.max[i];
+      }
+    }
+  }
+
+  return bounds;
 }
 
 
@@ -612,6 +662,7 @@ bool csgConvexMerge(Map& map)
   }
 
   auto points = std::vector<vm::vec3d>{};
+  auto sourceBrushes = std::vector<const Brush*>{};
 
   if (map.selection().hasBrushFaces())
   {
@@ -621,6 +672,7 @@ bool csgConvexMerge(Map& map)
       {
         points.push_back(vertex->position());
       }
+      sourceBrushes.push_back(&handle.node().brush());
     }
   }
   else if (map.selection().hasOnlyBrushes())
@@ -631,6 +683,7 @@ bool csgConvexMerge(Map& map)
       {
         points.push_back(vertex->position());
       }
+      sourceBrushes.push_back(&brushNode->brush());
     }
   }
 
@@ -645,7 +698,7 @@ bool csgConvexMerge(Map& map)
     map.worldBounds(),
     map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes,
     map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes};
-  return builder.createBrush(polyhedron, map.currentMaterialName())
+  return builder.createBrush(polyhedron, map.currentMaterialName(), sourceBrushes)
          | kdl::transform([&](auto b) {
              b.cloneFaceAttributesFrom(
                map.selection().brushes | std::views::transform([](const auto* brushNode) {
@@ -661,14 +714,14 @@ bool csgConvexMerge(Map& map)
              auto& parentNode = !map.selection().brushes.empty()
                                   ? *map.selection().brushes.front()->parent()
                                 : !map.selection().brushFaces.empty()
-                                  ? *map.selection().brushFaces.front().node()->parent()
+                                  ? *map.selection().brushFaces.front().node().parent()
                                   : parentForNodes(map);
-
-             auto* brushNode = new BrushNode{std::move(b)};
 
              auto transaction = Transaction{map, "CSG Convex Merge"};
              deselectAll(map);
-             if (addNodes(map, {{&parentNode, {brushNode}}}).empty())
+             auto* brushNode =
+               addNode(map, parentNode, std::make_unique<BrushNode>(std::move(b)));
+             if (!brushNode)
              {
                transaction.cancel();
                return;
@@ -701,7 +754,7 @@ bool csgSubtract(Map& map)
                              })
                            | kdl::ranges::to<std::vector>();
 
-  auto toAdd = std::map<Node*, std::vector<Node*>>{};
+  auto toAdd = kdl::flat_map<Node*, std::vector<std::unique_ptr<Node>>>{};
   auto toRemove =
     std::vector<Node*>{std::begin(subtrahendNodes), std::end(subtrahendNodes)};
 
@@ -719,11 +772,12 @@ bool csgSubtract(Map& map)
                   | kdl::transform([&](auto currentBrushes) {
                       if (!currentBrushes.empty())
                       {
-                        auto resultNodes = currentBrushes | kdl::views::as_rvalue
-                                           | std::views::transform([&](auto b) {
-                                               return new BrushNode{std::move(b)};
-                                             })
-                                           | kdl::ranges::to<std::vector>();
+                        auto resultNodes =
+                          currentBrushes | kdl::views::as_rvalue
+                          | std::views::transform([&](auto b) {
+                              return std::make_unique<BrushNode>(std::move(b));
+                            })
+                          | kdl::ranges::to<std::vector>();
                         auto& toAddForParent = toAdd[minuendNode->parent()];
                         kdl::vec_append(toAddForParent, std::move(resultNodes));
                       }
@@ -733,7 +787,7 @@ bool csgSubtract(Map& map)
          })
          | kdl::fold | kdl::transform([&]() {
              deselectAll(map);
-             const auto added = addNodes(map, toAdd);
+             const auto added = addNodes(map, std::move(toAdd));
              removeNodes(map, toRemove);
              selectNodes(map, added);
 
@@ -777,8 +831,11 @@ bool csgIntersect(Map& map)
 
   if (valid)
   {
-    auto* intersectionNode = new BrushNode{std::move(intersection)};
-    if (addNodes(map, {{&parentForNodes(map, toRemove), {intersectionNode}}}).empty())
+    auto* intersectionNode = addNode(
+      map,
+      parentForNodes(map, toRemove),
+      std::make_unique<BrushNode>(std::move(intersection)));
+    if (!intersectionNode)
     {
       transaction.cancel();
       return false;
@@ -803,7 +860,7 @@ bool csgHollow(Map& map)
   }
 
   bool didHollowAnything = false;
-  auto toAdd = std::map<Node*, std::vector<Node*>>{};
+  auto toAdd = kdl::flat_map<Node*, std::vector<std::unique_ptr<Node>>>{};
   auto toRemove = std::vector<Node*>{};
 
   for (auto* brushNode : brushNodes)
@@ -821,15 +878,15 @@ bool csgHollow(Map& map)
                    map.currentMaterialName(),
                    shrunkenBrush)
                  | kdl::fold | kdl::transform([&](auto fragments) {
-                     auto fragmentNodes =
-                       fragments | kdl::views::as_rvalue
-                       | std::views::transform([](auto&& b) {
-                           return new BrushNode{std::forward<decltype(b)>(b)};
-                         })
-                       | kdl::ranges::to<std::vector>();
+                     auto fragmentNodes = fragments | kdl::views::as_rvalue
+                                          | std::views::transform([](auto&& b) {
+                                              return std::make_unique<BrushNode>(
+                                                std::forward<decltype(b)>(b));
+                                            })
+                                          | kdl::ranges::to<std::vector>();
 
                      auto& toAddForParent = toAdd[brushNode->parent()];
-                     kdl::vec_append(toAddForParent, fragmentNodes);
+                     kdl::vec_append(toAddForParent, std::move(fragmentNodes));
                      toRemove.push_back(brushNode);
                    });
         })
@@ -844,7 +901,7 @@ bool csgHollow(Map& map)
 
   auto transaction = Transaction{map, "CSG Hollow"};
   deselectAll(map);
-  const auto added = addNodes(map, toAdd);
+  const auto added = addNodes(map, std::move(toAdd));
   if (added.empty())
   {
     transaction.cancel();

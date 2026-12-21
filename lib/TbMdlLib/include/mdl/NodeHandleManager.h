@@ -32,6 +32,7 @@
 #include <ranges>
 #include <typeindex>
 #include <unordered_map>
+#include <unordered_set>
 
 #pragma once
 
@@ -51,7 +52,7 @@ class Node;
  *
  * Handles that are spatially close to one another are grouped into clumps. Two handles
  * belong to the same clump when their distance is less than the clump distance configured
- * at construction time (default: 0.01). Selection operates at the clump level: selecting
+ * at construction time (default: 0.1). Selection operates at the clump level: selecting
  * any handle in a clump selects all handles in that clump, and deselecting any handle
  * deselects the whole clump.
  *
@@ -197,13 +198,22 @@ private:
       auto iEntry = findHandleEntry(handle);
       contract_assert(iEntry != m_handles.end());
 
-      if (!iEntry->second->selected)
+      toggleHandleClump(*iEntry->second);
+    }
+
+    template <std::ranges::range R>
+    void toggleHandles(const R& handles)
+    {
+      auto toggledHandleClumps = std::unordered_set<const HandleClump*>{};
+      for (const auto& handle : handles)
       {
-        selectHandleClump(*iEntry->second);
-      }
-      else
-      {
-        deselectHandleClump(*iEntry->second);
+        auto iEntry = findHandleEntry(handle);
+        contract_assert(iEntry != m_handles.end());
+
+        if (toggledHandleClumps.insert(iEntry->second).second)
+        {
+          toggleHandleClump(*iEntry->second);
+        }
       }
     }
 
@@ -376,6 +386,18 @@ private:
         --numSelectedHandleClumps;
       }
     }
+
+    void toggleHandleClump(HandleClump& handleClump)
+    {
+      if (!handleClump.selected)
+      {
+        selectHandleClump(handleClump);
+      }
+      else
+      {
+        deselectHandleClump(handleClump);
+      }
+    }
   };
 
   std::unordered_map<std::type_index, std::unique_ptr<HandleMapBase>> m_handleMaps;
@@ -391,7 +413,7 @@ public:
    * @param clumpDistance the maximum distance at which two handles are considered part of
    * the same clump
    */
-  explicit NodeHandleManager(const double clumpDistance = 0.01)
+  explicit NodeHandleManager(const double clumpDistance = 0.1)
     : m_clumpDistance{clumpDistance}
   {
   }
@@ -659,20 +681,18 @@ public:
   }
 
   /**
-   * Toggles all handles in the given range.
+   * Toggles the selection of the clumps containing the handles in the given range.
+   *
+   * Each clump is toggled once, even if the range contains several of its handles.
    *
    * @tparam HandleType the handle type
    * @tparam R a range of HandleType values
-   * @param handles the handles to toggle
+   * @param handles the handles whose clumps to toggle
    */
   template <typename HandleType, std::ranges::range R>
   void toggleHandles(const R& handles)
   {
-    auto& handleMap = getHandleMap<HandleType>();
-    for (const auto& handle : handles)
-    {
-      handleMap.toggleHandle(handle);
-    }
+    getHandleMap<HandleType>().toggleHandles(handles);
   }
 
   /**

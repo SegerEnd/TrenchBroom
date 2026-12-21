@@ -17,14 +17,179 @@
  along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "FaceRenderFixture.h"
+#include "gl/Material.h"
+#include "gl/Texture.h"
+#include "mdl/Brush.h"
+#include "mdl/BrushBuilder.h"
+#include "mdl/BrushFace.h"
+#include "mdl/BrushNode.h"
+#include "mdl/Entity.h"
+#include "mdl/EntityNode.h"
+#include "mdl/MapFormat.h"
 #include "render/BrushRenderer.h"
+#include "render/RenderBatch.h"
+#include "render/RenderContext.h"
 
+#include "kd/result.h"
+
+#include "vm/bbox.h"
+
+#include <memory>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 namespace tb::render
 {
+
+namespace
+{
+
+mdl::BrushNode makeCubeBrushNode(
+  gl::Material& material, const vm::vec3d& center = vm::vec3d{0, 0, 0})
+{
+  const auto worldBounds = vm::bbox3d{4096.0};
+  auto builder = mdl::BrushBuilder{mdl::MapFormat::Standard, worldBounds};
+  const auto bounds = vm::bbox3d{
+    center - vm::vec3d{32.0, 32.0, 32.0}, center + vm::vec3d{32.0, 32.0, 32.0}};
+  auto brush = builder.createCuboid(bounds, "material") | kdl::value();
+  for (auto& face : brush.faces())
+  {
+    face.setMaterial(&material);
+  }
+  return mdl::BrushNode{std::move(brush)};
+}
+
+} // namespace
+
+TEST_CASE("BrushRenderer rendering")
+{
+  auto fixture = FaceRenderFixture{};
+  auto& renderContext = fixture.renderContext;
+  renderContext.setShowEdges(false);
+
+  auto opaqueMaterial = gl::Material{"opaque", createTextureResource(gl::Texture{4, 4})};
+
+  auto blendMaterial = gl::Material{"blend", createTextureResource(gl::Texture{4, 4})};
+  blendMaterial.setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+  SECTION(
+    "a material with real blend factors is drawn in the transparent pass, with depth "
+    "writes disabled, even when TransparencyAlpha is 1.0")
+  {
+    auto renderer = BrushRenderer{};
+    auto brushNode = makeCubeBrushNode(blendMaterial);
+    renderer.addBrush(brushNode);
+
+    auto batch = RenderBatch{fixture.vboManager};
+    renderer.render(renderContext, batch);
+    batch.render(renderContext);
+
+    CHECK(fixture.gl.depthMaskCalls == std::vector<GLboolean>{GL_FALSE, GL_TRUE});
+    CHECK(fixture.gl.drawCallCount == 1);
+  }
+
+  SECTION("a material without real blend factors stays in the opaque pass")
+  {
+    auto renderer = BrushRenderer{};
+    auto brushNode = makeCubeBrushNode(opaqueMaterial);
+    renderer.addBrush(brushNode);
+
+    auto batch = RenderBatch{fixture.vboManager};
+    renderer.render(renderContext, batch);
+    batch.render(renderContext);
+
+    CHECK(fixture.gl.depthMaskCalls.empty());
+    CHECK(fixture.gl.drawCallCount == 1);
+  }
+
+  SECTION(
+    "a material with real blend factors renders with its own alpha, not the "
+    "whole-batch X-ray/hidden-brush fade")
+  {
+    auto renderer = BrushRenderer{};
+    renderer.setTransparencyAlpha(0.4f);
+
+    auto brushNode = makeCubeBrushNode(blendMaterial);
+    renderer.addBrush(brushNode);
+
+    auto batch = RenderBatch{fixture.vboManager};
+    renderer.render(renderContext, batch);
+    batch.render(renderContext);
+
+    REQUIRE(!fixture.gl.capturedAlphas.empty());
+    CHECK(fixture.gl.capturedAlphas.back() == 1.0f);
+  }
+
+  SECTION("transparent brushes are drawn back-to-front by distance to the camera")
+  {
+    auto nearMaterial = gl::Material{"near", createTextureResource(gl::Texture{4, 4})};
+    nearMaterial.setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    nearMaterial.setAlphaFunc(gl::MaterialAlphaFunc::Compare::GreaterEqual, 0.1f);
+
+    auto midMaterial = gl::Material{"mid", createTextureResource(gl::Texture{4, 4})};
+    midMaterial.setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    midMaterial.setAlphaFunc(gl::MaterialAlphaFunc::Compare::GreaterEqual, 0.2f);
+
+    auto farMaterial = gl::Material{"far", createTextureResource(gl::Texture{4, 4})};
+    farMaterial.setBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    farMaterial.setAlphaFunc(gl::MaterialAlphaFunc::Compare::GreaterEqual, 0.3f);
+
+    // the default camera is at the origin; brushes are added in an order that does not
+    // match distance to it, to confirm the renderer is actually sorting rather than
+    // just preserving insertion or material-map order
+    auto renderer = BrushRenderer{};
+    auto midBrush = makeCubeBrushNode(midMaterial, vm::vec3d{200.0, 0.0, 0.0});
+    auto farBrush = makeCubeBrushNode(farMaterial, vm::vec3d{300.0, 0.0, 0.0});
+    auto nearBrush = makeCubeBrushNode(nearMaterial, vm::vec3d{100.0, 0.0, 0.0});
+    renderer.addBrush(midBrush);
+    renderer.addBrush(farBrush);
+    renderer.addBrush(nearBrush);
+
+    auto batch = RenderBatch{fixture.vboManager};
+    renderer.render(renderContext, batch);
+    batch.render(renderContext);
+
+    CHECK(fixture.gl.drawnThresholds == std::vector<GLfloat>{0.3f, 0.2f, 0.1f});
+
+    SECTION("even if they are lit on different luxel grids")
+    {
+      // only opaque faces are batched by luxel grid, see BrushRenderer::FaceBatch
+      auto entityNode = mdl::EntityNode{mdl::Entity{{{"_lightmap_scale", "4"}}}};
+      auto& entityBrush = entityNode.addChild(std::make_unique<mdl::BrushNode>(
+        makeCubeBrushNode(midMaterial, vm::vec3d{200.0, 0.0, 0.0}).brush()));
+
+      auto mixedRenderer = BrushRenderer{};
+      mixedRenderer.addBrush(nearBrush);
+      mixedRenderer.addBrush(entityBrush);
+      mixedRenderer.addBrush(farBrush);
+
+      fixture.gl.drawnThresholds.clear();
+      auto mixedBatch = RenderBatch{fixture.vboManager};
+      mixedRenderer.render(renderContext, mixedBatch);
+      mixedBatch.render(renderContext);
+
+      CHECK(fixture.gl.drawnThresholds == std::vector<GLfloat>{0.3f, 0.2f, 0.1f});
+    }
+  }
+
+  SECTION(
+    "transparent brushes sharing a material are no longer batched into one draw call")
+  {
+    auto renderer = BrushRenderer{};
+    auto brush1 = makeCubeBrushNode(blendMaterial, vm::vec3d{100.0, 0.0, 0.0});
+    auto brush2 = makeCubeBrushNode(blendMaterial, vm::vec3d{200.0, 0.0, 0.0});
+    renderer.addBrush(brush1);
+    renderer.addBrush(brush2);
+
+    auto batch = RenderBatch{fixture.vboManager};
+    renderer.render(renderContext, batch);
+    batch.render(renderContext);
+
+    CHECK(fixture.gl.drawCallCount == 2);
+  }
+}
 
 TEST_CASE("BrushRenderer")
 {

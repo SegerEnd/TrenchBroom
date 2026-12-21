@@ -21,17 +21,19 @@
 
 #include "gl/Material.h"
 #include "mdl/BrushFace.h"
+#include "mdl/BrushGeometry.h"
 #include "mdl/BrushNode.h"
 #include "mdl/ExportOptions.h"
 #include "mdl/PatchNode.h"
-#include "mdl/Polyhedron.h"
 
 #include "kd/contracts.h"
+#include "kd/flat_map.h"
 #include "kd/overload.h"
 
 #include <fmt/format.h>
 
 #include <iostream>
+#include <iterator>
 #include <utility>
 
 namespace tb::mdl
@@ -110,7 +112,7 @@ static void writeMtlFile(
   const std::vector<ObjSerializer::Object>& objects,
   const ObjExportOptions& options)
 {
-  auto usedMaterials = std::map<std::string, const gl::Material*>{};
+  auto usedMaterials = kdl::flat_map<std::string, const gl::Material*>{};
 
   for (const auto& object : objects)
   {

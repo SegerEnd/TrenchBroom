@@ -268,6 +268,16 @@ Finally, you can deselect everything by left clicking in the void, or by choosin
 
 To select a brush face, you need to hold #key(Shift) and left click it in the 3D viewport. You can select multiple brush faces by additionally holding #key(Ctrl). To select all faces of a brush, you can left double click that brush while holding #key(Shift). If you additionally hold #key(Ctrl), the faces are added to the current selection. To flood fill a whole coplanar surface at once - even where it spans several touching brushes - left double click a face while holding #key(Shift)#key(Alt). Again, hold #key(Ctrl) to add the faces to the current selection. To paint select brush faces, first select one brush face, then left drag while holding #key(Ctrl) and #key(Shift). To deselect all brush faces, simply click in the void or choose #menu(Menu/Edit/Deselect All).
 
+## Searching {#searching}
+
+![Search box](images/SearchBox.png)
+
+To select objects or brush faces by their properties, type into the search box in the bar above the editing area, next to the "View" button. TrenchBroom runs the search shortly after you stop typing and replaces the current selection with everything that matches. Matches that can't be selected, such as hidden or locked objects and objects in closed groups, are left out, and brush entities and layers are selected via the objects they contain. Clearing the search box deselects everything.
+
+You can type plain text such as `light` to find every object whose name, classname, properties, materials or tags contain that text, or whose layer or group name contains it, or you can write a query such as `classname is "light" && properties.light > 300` for more precise results. While the search box has focus, a popup below it shows how many objects or faces matched, along with a short syntax reference. Press #key(Return) to run the search right away instead of waiting, or to run it again after you have changed the selection, and press #key(Esc) to close the popup; it opens again when the search box gets focus. The [query language](#query_language) section explains text searches and queries in detail.
+
+While you type a name, the popup also lists the words that can complete it at that point of the query, such as the [fields](#query_fields), functions and operators like `like`. After a dot, it lists the keys of the value before the dot, such as `x`, `y` and `z` after `center.`, or the property keys that the entities in the map use after `properties.`. Press #key(Tab) to insert the first word, or select another one with #key(Up) and #key(Down) and press #key(Tab) or #key(Return) to insert it. As long as no word is selected, #key(Return) runs the search as usual, and #key(Esc) closes the list before it closes the popup.
+
 # Editing
 
 In this section, we will cover all topics related to the actual editing of a map. We begin by explaining how to set up the map itself, that is, how to set up mods, entity definitions, and material collection. Afterwards, we show you how to create new objects such as entities or brushes, how to edit and transform them, and how to delete them. After that, we explain how you can work with materials in TrenchBroom. The following section introduces the various tools at your disposal to shape brushes while the section after that focuses on entities and how to edit their properties. The goal of the final section is to help you keep an overview in your map by using layers, groups, and by various other means.
@@ -288,7 +298,7 @@ Mods are stored in a worldspawn property called "_tb_mod".
 
 ### Loading Entity Definitions {#entity_definition_setup}
 
-![Entity definition editor](images/EntityDefinitionEditor.png) Entity definitions are text files containing information about [the meaning of entities and their properties](#entity_definitions). Depending on the game and mod you are mapping for, you might want to load different entity definitions into the editor. To load an entity definition file into TrenchBroom, switch to the entity inspector and click on the entity browser title bar where it says "Settings". The entity definition browser is horizontally divided into two areas. The upper area contains a list of _builtin_ entity definition files. These are the entity definition files that came with TrenchBroom for the game you are currently working on. You can select one of these builtin files by clicking on it. TrenchBroom will load the file and update its resources accordingly. Alternatively, you may want to load an external entity definition file of your own. To do this, click the button labeled "Browse" in the lower area of the entity definition browser and choose the file you wish to load. Currently, TrenchBroom supports Radiant DEF files and ENT files as well as [Valve FGD][FGD File Format] files. To reload the entity definitions (as well as the referenced models) from the currently loaded external file, you can click the button labeled "Reload" at the bottom or use #menu(Menu/File/Reload Entity Definitions). This may be useful if you're editing an entity definition file for a mod you're working on.
+![Entity definition editor](images/EntityDefinitionEditor.png) Entity definitions are text files containing information about [the meaning of entities and their properties](#entity_definitions). Depending on the game and mod you are mapping for, you might want to load different entity definitions into the editor. To load an entity definition file into TrenchBroom, switch to the entity inspector and click on the entity browser title bar where it says "Settings". The entity definition browser is horizontally divided into two areas. The upper area contains a list of _builtin_ entity definition files. These are the entity definition files that came with TrenchBroom for the game you are currently working on. You can select one of these builtin files by clicking on it. TrenchBroom will load the file and update its resources accordingly. Alternatively, you may want to load an external entity definition file of your own. To do this, click the button labeled "Browse" in the lower area of the entity definition browser and choose the file you wish to load. Currently, TrenchBroom supports Radiant DEF files and ENT files as well as [Valve FGD][FGD File Format] files. To reload the entity definitions from the currently loaded external file, you can click the button labeled "Reload" at the bottom or use #menu(Menu/File/Reload Assets). This may be useful if you're editing an entity definition file for a mod you're working on. This also reloads all other assets, such as models and textures, but only those that have changed.
 
 Return to the entity browser by clicking on the entity browser title bar again where it says "Browser".
 
@@ -302,7 +312,7 @@ The path of an external entity definition file is stored in a worldspawn propert
 
 Wad files are managed via the `wad` worldspawn property. The property contains a semicolon separated list of paths where TrenchBroom will load a wad file from. Map compilers also use this property to find wad files.
 
-![Smart wad editor](images/SmartWadEditor.png) In TrenchBroom, you cannot edit this property directly, so you must use a smart property editor that's available for the `wad` property. This smart editor is available when you select the `wad` worldspawn property in the entity property editor. Click the `+` icon to add a wad file or the `-` icon to remove the selected wad files. The two triangle icons move a selected wad file up and down in the list. This only has an effect on how name conflicts between materials are resolved. The icon with the two circular arrows reloads all texture wads.
+![Smart wad editor](images/SmartWadEditor.png) In TrenchBroom, you cannot edit this property directly, so you must use a smart property editor that's available for the `wad` property. This smart editor is available when you select the `wad` worldspawn property in the entity property editor. Click the `+` icon to add a wad file or the `-` icon to remove the selected wad files. The two triangle icons move a selected wad file up and down in the list. This only has an effect on how name conflicts between materials are resolved. The icon with the two circular arrows reloads all assets that have changed, including the texture wads.
 
 Alternatively, you can drag wad files onto the editor window from a file browser such as the Windows explorer. If the map uses wad files, these files will be loaded and their paths will get appended to the `wad` worldspawn property.
 
@@ -467,6 +477,7 @@ Cylinder               Creates a cylinder with a variable number of sides; poten
 Cone                   Creates a cone with a variable number of sides
 Spheroid (UV)          Creates a spheroid shape made up of triangles and quads with two poles
 Spheroid (Icosahedron) Creates a spheroid shape made up of triangles, based on an icosahedron
+Rock                   Creates a randomized rock formation made up of one or more brushes
 
 Note that the cylinder, cone, UV sphere and arch shapes all have similar options, namely the number of sides and a circle mode.
 By using the same values for these options across different shapes, TrenchBroom will create shapes that fit onto each other perfectly.
@@ -489,7 +500,28 @@ This hollow cylinder is scalable because its vertices are all aligned on the gri
 
 If you create an asymmetric scalable shape, it will not be scaled to fit the bounding box drawn with the mouse like the other shapes. Rather, only the middle portion of it will be elongated so that the vertices remain on the grid. This even applies to cones and UV spheres so that the different shapes still fit together.
 
-The arch is created as the top half of a hollow cylinder. The axis is the direction the arch runs through, like a tunnel. Sides, thickness and circle mode work just like the cylinder, so an arch and a cylinder built with the same values will line up. When using scalable circle mode, drawing the bounds taller than a semicircle will extend the sides straight down, acting as "supports" for the arch. 
+The arch is created as the top half of a hollow cylinder. The axis is the direction the arch runs through, like a tunnel. Sides, thickness and circle mode work just like the cylinder, so an arch and a cylinder built with the same values will line up. When using scalable circle mode, drawing the bounds taller than a semicircle will extend the sides straight down, acting as "supports" for the arch. Checking _Spandrel_ fills the gaps between the arch and its bounding box with extra brushes. 
+
+The rock shape creates a randomized rock formation that fills the bounding box drawn with the mouse. Depending on its type, a rock formation consists of a single brush or of several overlapping brushes. The following types are available:
+
+Type     Description
+----     -----------
+Boulder  A single rounded boulder with a flat base
+Shelf    A single wide slab with sloping sides and an uneven top
+Strata   A stack of layers that taper towards the top and drift sideways
+Crag     A tall, jagged rock surrounded by smaller boulders
+Crystal  A cluster of pointed hexagonal shards that fan out from a central shard
+Columns  A group of tapered columns of varying heights around a tall central column
+Basalt   A honeycomb of hexagonal columns of varying heights
+Cluster  A scattering of small boulders
+
+The _Detail_ slider controls how complex the rock formation is. Each type interprets it in its own way, for example as the number of faces of a boulder, the number of layers of strata, or the number of shards of a crystal. Larger bounds make a rock formation more complex at the same detail setting, and for basalt and clusters, the detail setting determines the size of the pieces, so that larger bounds are filled with more of them.
+
+![Rock Shape UI](images/RockShapeUi.png)
+
+The _Seed_ determines the random variations of the rock formation. The same type, detail, seed and bounds always produce the same rock formation, so you can change the seed to try different variations of a rock formation. The button next to the seed sets a random seed. If you toggle the button to the right of it, the seed is incremented every time you create a rock or apply the parameters to the selection, so that every new rock formation looks different.
+
+The vertices of a rock formation are snapped to the integer grid, except for the slanted tops of columns and basalt.
 
 ### Creating Complex Shapes
 
@@ -991,7 +1023,7 @@ To select all brushes having a face with certain material, right click that mate
 
 ### Filtering Material Collections
 
-![Filtering material collections](images/TextureCollectionEditor.png) To filter out material collections, click on the "Settings" button in the material browser's title bar. This reveals a UI to enable or disable individual material collections. Select one or more material collections from the "Available" section and click on the "+" icon to enable them. To disable material collections, select them in the "Enabled" section and click on the "-" icon. Click on the circular arrow icon to reload all material collections.
+![Filtering material collections](images/TextureCollectionEditor.png) To filter out material collections, click on the "Settings" button in the material browser's title bar. This reveals a UI to enable or disable individual material collections. Select one or more material collections from the "Available" section and click on the "+" icon to enable them. To disable material collections, select them in the "Enabled" section and click on the "-" icon. Click on the circular arrow icon to reload all assets that have changed, including the material collections.
 
 Click on the "Browser" button in the material browser's title bar to return to the material browser.
 
@@ -1165,9 +1197,9 @@ Below the entity property editor, there is a small button which pops up a menu w
 
 To select an entity property, just click in the row that represents that property in the table. The clicked field will be highlighted, indicating that it has focus. The highlight indicates that you can change the field by entering text. In the screenshot above, the "mangle" property has been selected, and its value has focus, indicating that it is ready to be changed.
 
-If you are changing a lot of properties, you may wish to navigate quickly through the table. You can use the cursor keys to move focus around in the table. Alternatively, you can hit #key(Tab) to move field by field. If the focus is on a key of some property, hitting tab will move the cursor the value field of that property, and hitting tab again will move it to the key field of the next property, and so on until you reach the end of the table. You can also move in the opposite direction by hitting #key(Shift)#key(Tab). #key(Return) moves vertically through the list, meaning that if focus is on a property key and you hit enter, focus will move to the key of the next property in the list. Use this navigation method to mass rename property keys, for example.
+If you are changing a lot of properties, you may wish to navigate quickly through the table. You can use the cursor keys to move focus around in the table. Alternatively, you can hit #key(Tab) to move field by field. If the focus is on a key of some property, hitting tab will move the cursor the value field of that property, and hitting tab again will move it to the key field of the next property, and so on until you reach the end of the table. You can also move in the opposite direction by hitting #key(Shift)#key(Tab). Hitting #key(Return) starts editing the field that has focus, and hitting #key(Return) again applies your change and keeps the focus on that field. This also applies if you pick one of the suggestions that pop up while you type a key or a value.
 
-To change the key or the value of a property, set the focus to the appropriate field in the table. If you enter some text now, that text will replace the key of the property. An alternative way to change a field is to click on it while its property is already selected. This will show an actual text field in which you can enter the text.
+To change the key or the value of a property, set the focus to the appropriate field in the table. If you enter some text now, that text will replace the content of the field. An alternative way to change a field is to click on it while its property is already selected. This will show an actual text field in which you can enter the text.
 
 There are several ways to add a property to an entity. First, you can click on the button with the "+" label at the bottom of the table. This will insert a new property with a default name and no value into the table. Second, you can hit #key(Ctrl)#key(Return) to add a new property. In both cases, the new property will be selected so that you can start editing its key and value right away as described above. Finally, you can add a property by changing the value of a default property. This will promote the default property to an actual property of the entity.
 
@@ -1690,7 +1722,7 @@ In addition to making you aware of issues, TrenchBroom can also fix them for you
 
 TrenchBroom supports compiling your maps from inside the editor. This means that you can create compilation profiles and configure those profiles to run external compilation tools for you. Note however that TrenchBroom does not come with prepackaged compilation tools - you'll have to download and install those yourself. The following screenshot shows the compilation dialog that comes up when choosing #menu(Menu/Run/Compile...).
 
-![Compilation Dialog (Windows 10)](images/CompilationDialog.png)
+![Compilation Dialog (macOS)](images/CompilationDialog.png)
 
 This dialog allows you to create compilation profiles, which are listed on the left of the dialog. Each compilation profile has a name, a working directory, and a list of tasks. Click the '+' button below the profile list to create a new compilation profile, or click the '-' button to delete the selected profile. To duplicate a profile, right click on it and select "Duplicate" from the menu. If you select a profile, you can edit its name, working directory, and tasks on the right side of the dialog.
 
@@ -1806,7 +1838,7 @@ Variable         Scope             Description
 
 If the [game configuration](#game_configuration) for the current game includes compilation tools, then the names of those tools are also available as variables in the Tool scope. The following screenshot is a section of a compilation profile showing the use of such variables.
 
-![Compilation Dialog Section, with Tool Variables (Ubuntu Linux)](images/CompilationDialogToolVars.png)
+![Compilation Dialog Section, with Tool Variables (Linux)](images/CompilationDialogToolVars.png)
 
 It is recommended to use the following general process for compiling maps and to adapt it to your specified needs:
 
@@ -1830,7 +1862,7 @@ Before you can launch a game engine in TrenchBroom, you have to make your engine
 
 You can launch a game engine manually by clicking the 'Launch' button in the compilation dialog or choosing #menu(Menu/Run/Launch...). This brings up the launch dialog shown in the following screenshot.
 
-![Launch Dialog (Mac OS X)](images/LaunchGameEngineDialog.png)
+![Launch Dialog (Linux)](images/LaunchGameEngineDialog.png)
 
 In this dialog, you can select the game engine of choice, edit its parameters, and launch the engine. To select an engine, click on it in the list on the right hand side of the dialog. If you wish to edit the list of engines, you can bring up the game engine profile dialog by clicking on the 'Configure engines...' button. You can then edit its parameters in the text box at the bottom of the left hand side of the dialog. Note that you can use the following variables in this text box:
 
@@ -1846,7 +1878,7 @@ Note that the parameters are stored with the game engine profile.
 
 ## Expression Language {#expression_language}
 
-TrenchBroom contains a simple expression language that can be used to easily embed variables and more complex expressions into strings. Currently, the language is mainly used in the Compilation dialog and the Launch Engine dialog. In the following, we will introduce the syntax and the semantics of the expression language.
+TrenchBroom contains a simple expression language that can be used to easily embed variables and more complex expressions into strings. Currently, the language is mainly used in the Compilation dialog, the Launch Engine dialog, and for [queries](#query_language) in the search box. In the following, we will introduce the syntax and the semantics of the expression language.
 
 ### Evaluation
 
@@ -1859,13 +1891,15 @@ String     A string of characters.
 Number     A floating point number.
 Array      An array is a list of values.
 Map        A map is a list of key-value pairs. Synonyms: dictionary, table.
+Vec3       A three-dimensional vector with `x`, `y`, and `z` components; see below.
+BBox       An axis-aligned bounding box with `min` and `max` corners; see below.
 Range      The range type is only used internally.
-Null       The type of `null` values.
-Undefined  The type of undefined values.
+Null       The type of `null` values, which represent an empty value.
+Undefined  The type of `undefined` values, which represent the absence of a value.
 
 #### Type Conversion {#el_type_conversion}
 
-The following matrix describes the possible type conversions between these types. The first column contains the source type, while the following columns describe how a type conversion takes place, or if the result is an error. Note that the columns for types `Range`, `Null`, and `Undefined` are omitted because not type can be converted to these types (except for the trivial conversions). Converting a value of a some type `X` to the same type is called _trivial_.
+The following matrix describes the possible type conversions between these types. The first column contains the source type, while the following columns describe how a type conversion takes place, or if the result is an error. Note that the columns for types `Vec3`, `BBox`, `Range`, `Null`, and `Undefined` are omitted because no type can be converted to these types, except for the trivial conversion and, for `Vec3`, its conversion to and from `String` described below. Converting a value of a some type `X` to the same type is called _trivial_.
 
 -----------------------------------------------------------------------------------------------------------------------------
             `Boolean`                     `String`               `Number`                      `Array`     `Map`
@@ -1885,12 +1919,31 @@ The following matrix describes the possible type conversions between these types
 
 `Range`     error                         error                  error                         error       error
 
+`BBox`      error                         error                  error                         error       error
+
 `Null`      `false`                       `""` (empty string)    `0.0`                         empty array empty map
 
 `Undefined` error                         error                  error                         error       error
 -----------------------------------------------------------------------------------------------------------------------------
 
 A string value can be converted to a number value if and only if the string is a number literal (see below). Conversely, any number can always be converted to a string value, and the number is formatted as follows. If the number is integer, then only the decimal part and no fractional part will be added to the string. If the number is not integer, the fractional part will be formatted with a precision of 17 places.
+
+A `Vec3` (see below) can be converted to a `String`, which produces a string containing its three components separated by spaces, e.g. `"1 2 3"`. Each component is formatted like a number that is converted to a string. Conversely, a `String` consisting of exactly three numbers separated by whitespace can be converted to a `Vec3`. This is the format used by some entity properties, such as an entity's `origin` property.
+
+#### Null and Undefined {#el_null_and_undefined}
+
+The types `Null` and `Undefined` both stand for the lack of a proper value, but they behave very differently.
+
+A value of type `Null` is an explicit empty value. As the type conversion matrix above shows, it converts to `false`, `0.0`, the empty string, the empty array, and the empty map. Accordingly, it is treated as `false` by the logical operators and as `0.0` by the binary operators. But it is not accepted by the unary operators or by the algebraic operators, and it cannot be subscripted. Using it there is an error.
+
+A value of type `Undefined` represents the absence of a value. It is the result of subscripting a map with a key that the map does not contain, and it is the result of a case term whose premise is not true. A value of type `Undefined` cannot be converted to any other type. Instead, it propagates: If an operand of a unary, algebraic, logical, or binary operator is `undefined`, then the result is `undefined` rather than an error, and subscripting an `undefined` value yields `undefined` as well. The comparison operators are the exception to this rule. They treat `undefined` as a value that is less than every other value, including `null`. Note that `undefined` is not the same as `false`. For example, `!undefined` is `undefined`, and not `true`.
+
+    map["missing"]["key"] // undefined
+    !undefined            // undefined
+    1 + undefined         // undefined
+    undefined == 0        // false
+    !null                 // error
+    1 + null              // error
 
 ### Expressions and Terms
 
@@ -1915,17 +1968,19 @@ A name is a string that begins with an alphabetic character or an underscore, po
 
     Name = ( "_" | Alpha ) { "_" | Alpha | Numeric }
 
-`MODS`, `_var1`, `_123` are all valid names while `1_MODS`, `$MODS`, `_$MODS` are not. When an expression is evaluated, all variable names are simply replaced by the values of the variables they reference. If a value is not of type `String`, it will be converted to that type. If the value is not convertible to type `String`, then an error will be thrown.
+`MODS`, `_var1`, `_123` are all valid names while `1_MODS`, `$MODS`, `_$MODS` are not. The keywords `true`, `false`, `null`, and `undefined` are not names either, so they cannot be used as variable names or as unquoted map keys. When an expression is evaluated, all variable names are simply replaced by the values of the variables they reference. If a value is not of type `String`, it will be converted to that type. If the value is not convertible to type `String`, then an error will be thrown.
 
-A literal is either a string, a number, a boolean, an array, or a map literal.
+A literal is either a string, a number, a boolean, `null`, `undefined`, an array, or a map literal.
 
-    Literal = String | Number | Boolean | Array | Map
+    Literal = String | Number | Boolean | Null | Undefined | Array | Map
 
-    Boolean = "true" | "false"
-    String  = """ { Char } """ | "'" { Char } "'"
-    Number  = Numeric { Numeric } [ "." Numeric { Numeric } ]
+    Boolean   = "true" | "false"
+    Null      = "null"
+    Undefined = "undefined"
+    String    = """ { Char } """ | "'" { Char } "'"
+    Number    = Numeric { Numeric } [ "." Numeric { Numeric } ]
 
-Note that strings can either be enclosed by double or single quotes, but you cannot mix these two styles. If you enclose a string by double quotes, you need to escape all literal double quotes within the string with backslashes like so: "this is a \\"fox\\"", but this is not necessary when using single quotes to enclose that string: 'this is a "fox"' is also a valid string literal.
+Note that strings can either be enclosed by double or single quotes, but you cannot mix these two styles. If you enclose a string by double quotes, you need to escape all literal double quotes within the string with backslashes like so: "this is a \\"fox\\"", but this is not necessary when using single quotes to enclose that string: 'this is a "fox"' is also a valid string literal. Likewise, literal single quotes must be escaped within a string enclosed by single quotes: 'this is a \\'fox\\''. Backslashes are only special if they precede the enclosing quote character. Then each pair of backslashes stands for a single backslash, and an unpaired backslash escapes the quote character. Any other backslash is kept as it is, so the string literal `"C:\quake\id1"` stands for the string `C:\quake\id1`, but a trailing backslash must be doubled: `"C:\quake\\"` stands for the string `C:\quake\`.
 
 Further note that number literals need not contain a fractional part and can be written like integers, i.e. `1` instead of `1.0`.
 
@@ -2097,6 +2152,225 @@ Like arrays, maps can contain other subscriptable values such as strings, arrays
     map["some map"]["key2"]       // "asdf"
     map["some map"]["key2"][1..3] // "ey2"
 
+#### Subscripting Undefined and Null
+
+Subscripting a value of type `Undefined` yields `undefined`, regardless of the index. This is useful when accessing nested elements of maps because a missing key does not cause an error further down the chain (see [Null and Undefined](#el_null_and_undefined)).
+
+    map["missing key"]["key"] // undefined
+    map["missing key"][0]     // undefined
+
+Conversely, using an `undefined` value as an index is an error, and so is subscripting a value of type `Null`.
+
+#### Dot Access
+
+Since accessing a map by a string key that happens to be a valid name is very common, the expression language provides a shorthand for it using the dot operator.
+
+    DotAccess = SimpleTerm "." Name
+
+The expression `a.b` is exactly equivalent to `a["b"]`; dot access is simply a more convenient way to write such a subscript. Just like a regular subscript, it evaluates to `undefined` if the given key is not present in the map being accessed, and it can be chained, or combined with regular subscript expressions.
+
+    { some_key: 1 }.some_key    // 1
+    { some_key: 1 }.missing_key // undefined
+
+    { a: { b: 1 } }.a.b     // 1
+    { a: [ 1, 2, 3 ] }.a[1] // 2
+
+Note that dot access only works with names, that is, keys that begin with an alphabetic character or an underscore and contain only alphanumeric characters and underscores. If the key you want to access contains other characters or whitespace, or if it needs to be computed dynamically, you must use the regular subscript syntax with a string instead.
+
+    { "some key": 1 }["some key"] // 1, dot access cannot be used here because of the space
+
+### Function Calls
+
+The expression language allows calling a small, fixed set of built-in functions using the following syntax.
+
+    Call = Name "(" [ Expression { "," Expression } ] ")"
+
+A function call consists of the function's name, followed by a comma-separated list of argument expressions enclosed in parentheses. If a function does not take any arguments, the argument list is simply left empty. Note that the expression language does not support user defined functions. The available functions are listed in the following sections.
+
+#### Infix Notation
+
+Any function that takes exactly two arguments can also be called using infix notation, in which the function's name is placed between its two arguments instead of in front of them, and the parentheses are omitted.
+
+    InfixCall = SimpleTerm Name SimpleTerm
+
+The expression `a f b` is exactly equivalent to `f(a, b)`, provided that `f` is the name of a built-in function that takes two arguments. A name that isn't the name of a built-in function that takes two arguments is not treated as an infix call, so `a f b` is a syntax error unless `f` is such a function.
+
+An infix function call always binds more tightly than any other binary operator; see Binary Operator Precedence below.
+
+### Vec3
+
+A `Vec3` value represents a three-dimensional vector with `x`, `y`, and `z` components. Vectors are constructed using the `vec` function.
+
+    vec(x, y, z)
+
+For example, `vec(1, 2, 3)` constructs a vector with `x` equal to `1`, `y` equal to `2`, and `z` equal to `3`.
+
+The arguments are converted to numbers (see [Type Conversion](#el_type_conversion)), so strings containing numbers, such as the values of entity properties, can be passed directly. If any argument is `undefined`, the result is `undefined`.
+
+The individual components of a vector can be accessed using a numeric subscript, a string subscript, or dot access.
+
+    vec(1, 2, 3)[0]   // 1
+    vec(1, 2, 3)["y"] // 2
+    vec(1, 2, 3).z    // 3
+
+Vectors support the following arithmetic operators. Two vectors can be added or subtracted component-wise, and a vector can be multiplied or divided by a number, or by another vector component-wise. Unary plus and unary minus are also supported; unary minus negates each component of the vector.
+
+    vec(1, 2, 3) + vec(4, 5, 6) // vec(5, 7, 9)
+    vec(4, 5, 6) - vec(1, 2, 3) // vec(3, 3, 3)
+    vec(1, 2, 3) * 2            // vec(2, 4, 6)
+    vec(1, 2, 3) * vec(4, 5, 6) // vec(4, 10, 18)
+    -vec(1, 2, 3)               // vec(-1, -2, -3)
+
+If one operand is a vector and the other one is a string, the string is converted to a vector. If the string doesn't contain a vector, but the vector can be multiplied or divided by a number, the string is converted to a number instead. This makes it possible to use entity properties in vector arithmetic.
+
+    origin + vec(0, 0, 16)    // vec(1, 2, 19) if origin is "1 2 3"
+    vec(1, 1, 1) * modelscale // vec(2, 2, 2) if modelscale is "2"
+
+Note that unary logical negation (`!`), unary bitwise negation (`~`), and the modulus operator (`%`) are not supported for vectors and result in an error, since there is no natural definition of these operations for a three-dimensional vector.
+
+Two vectors can be compared for equality, and, since vectors are ordered lexicographically by their components, using the operators `<`, `<=`, `>`, and `>=`. A vector can also be compared to a string, which is then converted to a vector.
+
+    vec(1, 2, 3) == vec(1, 2, 3) // true
+    vec(1, 2, 3) < vec(4, 5, 6)  // true
+
+The Euclidean distance between two vectors can be computed using the `distanceTo` function. Since it takes exactly two arguments, it can also be called using infix notation (see Infix Notation above).
+
+    distanceTo(a, b)
+    a distanceTo b
+
+For example, `vec(0, 0, 0) distanceTo vec(3, 4, 0)` evaluates to `5`.
+
+Strings containing vectors are converted to vectors. If either argument is `undefined`, the result is `undefined`.
+
+See [Type Conversion](#el_type_conversion) above for how a `Vec3` can be converted to and from a `String`.
+
+### BBox
+
+A `BBox` value represents an axis-aligned bounding box with a minimum and a maximum corner, each of which is a `Vec3`. Boxes are constructed using the `bbox` function.
+
+    bbox(min, max)
+
+For example, `bbox(vec(0, 0, 0), vec(1, 1, 1))` constructs a box with `min` equal to `vec(0, 0, 0)` and `max` equal to `vec(1, 1, 1)`. The two arguments are normalized component-wise so that `min` never exceeds `max`, regardless of the order in which they were given; `bbox(vec(1, 1, 1), vec(0, 0, 0))` therefore constructs the very same box.
+
+Strings containing vectors are converted to vectors. If either argument is `undefined`, the result is `undefined`.
+
+The two corners of a box can be accessed using a string subscript or dot access. Unlike vectors, boxes do not support numeric subscripts.
+
+    bbox(vec(0, 0, 0), vec(1, 1, 1))["min"] // vec(0, 0, 0)
+    bbox(vec(0, 0, 0), vec(1, 1, 1)).max    // vec(1, 1, 1)
+
+Two boxes can be compared for equality.
+
+    bbox(vec(0, 0, 0), vec(1, 1, 1)) == bbox(vec(0, 0, 0), vec(1, 1, 1)) // true
+
+Boxes can also be ordered using `<`, `<=`, `>`, and `>=`, which compare the boxes' corners lexicographically (`min` first, then `max`), though this ordering has no particular geometric meaning and is rarely useful on its own. Boxes do not support any arithmetic or unary operators; using any of them results in an error.
+
+Whether two boxes overlap can be tested using the `intersects` function. Since it takes exactly two arguments, it can also be called using infix notation (see Infix Notation above).
+
+    intersects(a, b)
+    a intersects b
+
+For example, `bbox(vec(0, 0, 0), vec(2, 2, 2)) intersects bbox(vec(1, 1, 1), vec(3, 3, 3))` evaluates to `true`, since the two boxes overlap. Note that `intersects` only tests for overlap; it evaluates to `true` even if neither box fully contains the other.
+
+If either argument is `undefined`, the result is `undefined`.
+
+### Pattern Matching {#el_pattern_matching}
+
+Strings, arrays of strings, and maps can be matched against a glob pattern using the `like` function. Since it takes exactly two arguments, it can also be called using infix notation (see Infix Notation above).
+
+    like(value, pattern)
+    value like pattern
+
+The match is case insensitive. The pattern may contain the following special characters.
+
+Character  Effect
+---------  ------
+`?`        Matches any single character.
+`*`        Matches any sequence of characters, including none.
+`%`        Matches any single digit.
+`%*`       Matches any sequence of digits, including none.
+`\?`       Matches a literal `?` character.
+`\*`       Matches a literal `*` character.
+`\%`       Matches a literal `%` character.
+`\\`       Matches a literal `\` character.
+
+A `\` that is not followed by one of the characters `?`, `*`, `%`, or `\`, such as the one in `id1\gfx.wad` or one at the end of the pattern, also matches a literal `\` character.
+
+These escape sequences are part of the pattern itself. A string literal only treats backslashes specially if they precede the enclosing quote character (see Names and Literals above), so a pattern can be written as a string literal as it is: `"quake\*"` matches `quake` followed by a literal `*`, and `"quake\\*"` matches `quake\` followed by anything. Only a trailing backslash must be doubled: `"quake\\"` is the pattern `quake\`.
+
+If the pattern does not contain any of the characters `?`, `*`, or `%`, except in an escape sequence such as `\*`, it is matched as a substring of `value` instead of requiring an exact match.
+
+    "Hello World" like "hello*"      // true
+    "Hello World" like "*world"      // true
+    "Hello World" like "h?llo*"      // true
+    "func_detail" like "detail"      // true, matched as a substring
+    "func_detail" like "func_detail" // true
+
+If `value` is an `Array`, `like` evaluates to `true` if any of its `String` elements matches the pattern; elements of any other type are simply ignored.
+
+    ["a", "b", "trigger_once"] like "*trigger*" // true
+
+If `value` is a `Map`, `like` evaluates to `true` if any of its keys, or any of its `String` values, matches the pattern.
+
+    { target: "door1" } like "target" // true, matched by key
+    { target: "door1" } like "door*"  // true, matched by value
+
+`like` never throws an error. If `value` or `pattern` is `undefined`, if `value` is of a type other than `String`, `Array` or `Map`, or if `pattern` is not a `String`, the result is simply `false`.
+
+### Membership Testing
+
+Whether a container value contains a given value can be tested using the `contains` function. Since it takes exactly two arguments, it can also be called using infix notation (see Infix Notation above).
+
+    contains(container, value)
+    container contains value
+
+The following table explains the supported combinations of container and value types. It applies to the `in` function described below as well.
+
+Container   Value     Effect
+---------   -----     ------
+`String`    `String`  `true` if the string contains `value` as a substring.
+`Array`     any type  `true` if the array contains an element equal to `value`.
+`Map`       `String`  `true` if the map contains a key equal to `value`.
+`BBox`      `Vec3`    `true` if the box contains the point.
+`BBox`      `BBox`    `true` if the box fully contains the other box.
+
+A string is searched for the substring with case sensitivity, and the characters `*`, `?`, and `%` have no special meaning, so `"func_detail" contains "detail"` is `true`, but `"func_detail" contains "Detail"` and `"func_detail" contains "func_*"` are `false`. To search a string ignoring case or with wildcards, use `like` instead.
+
+The elements of an array are compared with `value` like `==` does, including its type conversions, so `[1, 2, 3] contains "2"` is `true`.
+
+    "asdf" contains "sd"                                                // true
+    [1, 2, 3] contains 2                                                // true
+    { a: 1, b: 2 } contains "a"                                         // true
+    bbox(vec(0, 0, 0), vec(2, 2, 2)) contains vec(1, 1, 1)              // true
+    bbox(vec(0, 0, 0), vec(3, 3, 3)) contains bbox(vec(1, 1, 1), vec(2, 2, 2)) // true
+
+`contains` never throws an error. If `container` or `value` is `undefined`, or if their combination of types is not one of those listed above, the result is simply `false`.
+
+The `in` function is the same as `contains`, except that its arguments are swapped. This often reads more naturally when using infix notation.
+
+    in(value, container)
+    value in container
+
+`in(a, b)` is exactly equivalent to `contains(b, a)`, so the table above applies to `in` as well, with `a` as the value and `b` as the container. Like `contains`, `in` never throws an error.
+
+    2 in [1, 2, 3]                                                      // true
+    "a" in { a: 1, b: 2 }                                               // true
+    vec(1, 1, 1) in bbox(vec(0, 0, 0), vec(2, 2, 2))                    // true
+
+### Equality Testing
+
+Whether two values are equal can be tested using the `is` function. Since it takes exactly two arguments, it can also be called using infix notation (see Infix Notation above).
+
+    is(a, b)
+    a is b
+
+`is(a, b)` is exactly equivalent to `a == b`. In particular, it applies the same implicit type conversions and throws the same error if the types of `a` and `b` cannot be compared.
+
+    1 is 1               // true
+    "a" is "b"           // false
+    1 is "1"             // true, since the string is converted to a number
+    1 in [1, 2] is true  // true, since chained infix calls are evaluated from left to right
+
 ### Unary Operator Terms
 
 A unary operator is an operator that applies to a single operand. In TrenchBroom's expression language, there are four unary operators: unary plus, unary minus, logical negation, and binary negation.
@@ -2109,19 +2383,21 @@ A unary operator is an operator that applies to a single operand. In TrenchBroom
 The following table explains the effects of applying the unary operators to values depending on the type of the values.
 
 -------------------------------------------------------------------------------------------------------
-Operator         `Boolean`         `String`     `Number`     `Array` `Map`   `Range` `Null`  `Undefined`
+Operator          `Boolean`         `String`     `Number`     `Array` `Map`   `Range` `Null`  `Undefined`
 --------          ----              ----         ----         ----    ----    ----    ----    ----
-`Plus`            convert to number see below    no effect    error   error   error   error   error
+`Plus`            convert to number see below    no effect    error   error   error   error   `undefined`
 
-`Minus`           convert to number see below    negate value error   error   error   error   error
+`Minus`           convert to number see below    negate value error   error   error   error   `undefined`
                   and negate value
 
-`LogicalNegation` invert value      error        error        error   error   error   error   error
+`LogicalNegation` invert value      error        error        error   error   error   error   `undefined`
 
-`BinaryNegation`  error             see below    invert bits  error   error   error   error   error
+`BinaryNegation`  error             see below    invert bits  error   error   error   error   `undefined`
 -------------------------------------------------------------------------------------------------------
 
 Note on using applying a unary operator to a value of type `String`: Every operator except `LogicalNegation` will try to convert a value of type `String` to a number if possible.
+
+Applying a unary operator to a value of type `Undefined` yields `undefined`, see [Null and Undefined](#el_null_and_undefined).
 
 Some examples of using unary operators follow.
 
@@ -2135,6 +2411,8 @@ Some examples of using unary operators follow.
     ~1     // -2
     ~-2    // 1
     ~'-2'  // 1
+
+    !undefined // undefined
 
 ### Binary Operator Terms
 
@@ -2169,29 +2447,38 @@ In the previous two examples, the operands are simply concatenated. If both oper
 
 Note that the value under key `'k3'` is `4` and not `3`!
 
+If either operand is of type `Undefined`, the result is `undefined`, regardless of the type of the other operand. An operand of type `Null` is not accepted by any of these operators and causes an error (see [Null and Undefined](#el_null_and_undefined)).
+
+    1 + undefined   // undefined
+    "a" + undefined // undefined
+    1 + null        // error
+
 #### Logical Terms
 
-Logical terms can be applied to if both operands are of type `Boolean`. If one of the operands is not of type `Boolean`, an error is thrown.
+Logical terms are applied to operands of type `Boolean`. An operand of type `Null` is treated as `false`. If an operand has any other type, an error is thrown, with the exception of type `Undefined`: If either operand is `undefined`, the result is `undefined`. Like in C, the right operand is only evaluated if the left operand does not already determine the result. That is, `false && x` is `false` and `true || x` is `true` even if `x` is `undefined`. See also [Null and Undefined](#el_null_and_undefined).
 
     LogicalAnd = SimpleTerm "&&" Expression
     LogicalOr  = SimpleTerm "||" Expression
 
 The following table shows the effects of applying the logical operators.
 
-Left     Right   &&      ||
--------- ------- ----    ----
-`true`   `true`  `true`  `true`
-`true`   `false` `false` `true`
-`false`  `true`  `false` `true`
-`false`  `false` `false` `false`
+Left        Right       &&          ||
+----------- ----------- ----------- -----------
+`true`      `true`      `true`      `true`
+`true`      `false`     `false`     `true`
+`false`     `true`      `false`     `true`
+`false`     `false`     `false`     `false`
+`true`      `undefined` `undefined` `true`
+`false`     `undefined` `false`     `undefined`
+`undefined` Any         `undefined` `undefined`
 
 #### Binary Terms
 
-Binary terms manipulate the bit representation of operands of type `Number`. Note that, since manipulating the bit representation of a floating point number does not make much sense, the operands are converted to an integer representation first by omitting their fractional portion. If either of the operands is not of type `Number`, the operand is converted to type `Number` according to the [type conversion rules](#el_type_conversion).
+Binary terms manipulate the bit representation of operands of type `Number`. Note that, since manipulating the bit representation of a floating point number does not make much sense, the operands are converted to an integer representation first by omitting their fractional portion. If either of the operands is not of type `Number`, the operand is converted to type `Number` according to the [type conversion rules](#el_type_conversion). The exception to this rule is type `Undefined`: If either operand is `undefined`, the result is `undefined`.
 
     BinaryAnd        = SimpleTerm "&" SimpleTerm
-    BinaryXor        = SimpleTerm "|" SimpleTerm
-    BinaryOr         = SimpleTerm "^" SimpleTerm
+    BinaryXor        = SimpleTerm "^" SimpleTerm
+    BinaryOr         = SimpleTerm "|" SimpleTerm
     BinaryShiftLeft  = SimpleTerm "<<" SimpleTerm
     BinaryShiftRight = SimpleTerm ">>" SimpleTerm
 
@@ -2260,13 +2547,16 @@ Comparison operators always return a boolean value depending on the result of th
 `Map`       `Range`     error
 `Map`       `Null`      Left is greater than right.
 `Map`       `Undefined` Left is greater than right.
-`Range`     Any type    error
+`Range`     `Null`      Left is greater than right.
+`Range`     `Undefined` Left is greater than right.
+`Range`     Any other   error
 `Null`      `Null`      Both are equal.
-`Null`      `Undefined` Both are equal
-`Null`      Any type    Right is greater than left.
-`Undefined` `Null`      Both are equal.
-`Undefined` `Undefined` Both are equal
-`Undefined` Any type    Right is greater than left.
+`Null`      `Undefined` Left is greater than right.
+`Null`      Any other   Right is greater than left.
+`Undefined` `Undefined` Both are equal.
+`Undefined` Any other   Right is greater than left.
+
+Unlike the other operators, the comparison operators do not propagate `undefined`. Comparing a value to `undefined` never results in an error and always yields `true` or `false`. Note that `undefined` is less than every other value, including `null`, so `null` and `undefined` are not equal to each other (see [Null and Undefined](#el_null_and_undefined)).
 
 The following examples show the comparison operators in action with different operand types. Assume that all expressions evaluate to `true` unless otherwise stated in comments.
 
@@ -2293,9 +2583,15 @@ The following examples show the comparison operators in action with different op
     "asdf" < "bsdf"
 
     null == null
-    null == undefined
+    null != undefined
+    null > undefined
     null < -1
     null < "asdf"
+
+    undefined == undefined
+    undefined != 0
+    undefined < -1
+    "asdf" > undefined
 
     [ 1, 2, 3 ] == [ 1, 2, 3 ]
     [ 1, 2, 3 ] <  [ 2, 2, 3 ]
@@ -2309,7 +2605,8 @@ The case operator allows for conditional evaluation of expressions. This is usua
 
 In a case expression, the part before the `->` operator is called the _premise_ and the part after it is called the _conclusion_. The case operator is evaluated as follows:
 
-- If the premise evaluates to a value `r` that is convertible to `boolean`:
+- If the premise evaluates to `undefined`, the result of the case expression is `undefined`.
+- Otherwise, if the premise evaluates to a value `r` that is convertible to `boolean`:
     - If `r` converts to `true`:
         - The result of the case expression is the result of evaluating the conclusion.
     - Otherwise, the result of the case expression is `undefined`.
@@ -2317,12 +2614,14 @@ In a case expression, the part before the `->` operator is called the _premise_ 
 
 The following examples demonstrate the semantics of the case operator:
 
-    true   -> false  // false
-    false  -> true   // undefined
-    1      -> "test" // "test", because 1 converts to true
-    0      -> "test" // undefined, because 0 converts to false
-    "true" -> ""     // "", because "true" converts to true
-    ""     -> ""     // undefined, because "" converts to false
+    true      -> false  // false
+    false     -> true   // undefined
+    1         -> "test" // "test", because 1 converts to true
+    0         -> "test" // undefined, because 0 converts to false
+    "true"    -> ""     // "", because "true" converts to true
+    ""        -> ""     // undefined, because "" converts to false
+    null      -> "test" // undefined, because null converts to false
+    undefined -> "test" // undefined, because the premise is undefined
 
 #### Switch Term
 
@@ -2383,7 +2682,7 @@ Operator Name                Precedence
 `||`     Logical or          3
 `..`     Range               2
 `->`     Case                1
-` `      Other operators     13
+`name`   Infix function call 13
 
 Some examples:
 
@@ -2403,6 +2702,156 @@ In EBNF, terminal rules are those which only contain terminal symbols on the rig
     Char    = Any ASCII character
 
 This concludes the manual for TrenchBroom's expression language.
+
+## Query Language {#query_language}
+
+The [search box](#searching) above the editing area accepts either plain text or a query. A query is an [expression](#expression_language) that TrenchBroom evaluates once for every object in the map, or for every brush face (see [Which Objects a Query Searches](#query_domain)). The [fields](#query_fields) of the object, such as its classname, its properties, or its bounds, are available as variables in the expression, and the search selects every object for which the expression evaluates to `true`.
+
+### Text Search and Queries
+
+TrenchBroom decides as follows whether you have entered text or a query.
+
+- If the input is a valid expression, it is a query. For example, `classname is "light"` is a query.
+- If the input is not a valid expression, such as `func_*` or `red light`, it is text to search for.
+- If the input consists of a single name or literal only, such as `light`, `42`, `-90`, or `"red light"`, it is also text to search for, since it would not match anything as a query. The quotes around a string are removed, so `"red light"` searches for the text `red light`. The fields `visible` and `locked` are an exception: each of them is a valid query on its own, so `visible` finds every visible object. To search for one of these words as text, put it in quotes.
+- If the input uses a name that isn't a [field](#query_fields), or calls a function that isn't built in, it is also text to search for, since it most likely isn't meant as a query. For example, `light is red` searches for the text `light is red`. This also applies to misspelled field names, so `clasname is "light"` searches for that text instead of finding lights.
+
+A text search finds every object where the text occurs in its name, its classname, the keys or values of its properties, the names of its materials or [smart tags](#game_configuration_files_tags), or the name of the layer or group that contains it. The text is matched ignoring case. If it contains one of the wildcard characters `*`, `?`, or `%`, it must match the entire value rather than just a part of it, so `func_*` finds objects with a value starting with `func_`. See [Pattern Matching](#el_pattern_matching) for the meaning of the wildcard characters. A text search never finds brush faces.
+
+### Syntax
+
+Queries use the syntax of TrenchBroom's [expression language](#expression_language), which is explained in full detail in that section. The following table summarizes the parts that are most useful in queries.
+
+Syntax                                  Meaning
+------                                  -------
+`classname`, `center`                   The value of a [field](#query_fields) of the current object.
+`"text"`, `'text'`                      A string.
+`42`, `1.5`                             A number.
+`true`, `false`                         A boolean value.
+`[a, b, c]`                             An array.
+`a.b`, `a["b"]`                         The value under the key `b` in the map `a`, e.g. `properties.target` or `properties["target"]`.
+`v.x`, `v.y`, `v.z`                     A component of the vector `v`, e.g. `center.z`.
+`b.min`, `b.max`                        A corner of the bounding box `b`, e.g. `bounds.min`.
+`a == b`, `a != b`                      Equal, not equal.
+`a < b`, `a <= b`, `a > b`, `a >= b`    Less, less or equal, greater, greater or equal.
+`a && b`, `a || b`, `!a`                Logical and, or, not.
+`a + b`, `a - b`, `a * b`, `a / b`      Arithmetic.
+`(a)`                                   Parentheses group a part of a query.
+`a is b`                                The same as `a == b`.
+`a like p`                              Whether `a` matches the pattern `p`, ignoring case; see [Pattern Matching](#el_pattern_matching).
+`a contains b`                          Whether the string, array, map, or bounding box `a` contains `b`.
+`b in a`                                The same as `a contains b`.
+`vec(x, y, z)`                          A vector.
+`bbox(min, max)`                        A bounding box with the corners `min` and `max`.
+`a distanceTo b`                        The distance between the vectors `a` and `b`.
+`a intersects b`                        Whether the bounding boxes `a` and `b` overlap.
+
+Keep the following in mind when writing queries.
+
+- The functions `is`, `like`, `contains`, `in`, `distanceTo`, and `intersects` bind more tightly than any operator, so `classname is "light" && visible` works without parentheses. To negate such a term, enclose it in parentheses: `!(classname is "light")`.
+- Strings are compared case sensitively by `==`, `!=`, `is`, `contains`, and `in`, but `like` ignores case.
+- Property values are strings, but they are converted to numbers when compared with a number, so `properties.light > 300` works as expected.
+- A field that the object doesn't have, or a property that the entity doesn't have, evaluates to `undefined`. `undefined` is not equal to any other value, and it is less than any other value, so `properties.light < 100` also finds lights without a `light` property. To test whether an entity has a property, use `properties contains "light"`.
+- If evaluating a query for an object results in an error, or in any value other than `true`, the object doesn't match. For example, `properties.light > 300` doesn't match a light whose `light` property is not a number.
+
+### Object Types {#query_object_types}
+
+Every object has one of the following types, which is available in the field `type`.
+
+Type      Objects
+----      -------
+`world`   The world, which holds the properties of the `worldspawn` entity.
+`layer`   Layers, including the default layer.
+`group`   Groups.
+`entity`  Point entities and brush entities.
+`brush`   Brushes.
+`patch`   Patches (Quake 3 only).
+`face`    Brush faces.
+
+When comparing `type` with a type name, the quotes around the type name can be left out, so `type is brush` is the same as `type is "brush"`, and `type in [brush, patch]` is the same as `type in ["brush", "patch"]`. Type names are lower case, so `type is brush` finds all brushes, while `type is "Brush"` finds nothing.
+
+### Fields {#query_fields}
+
+The following table lists all fields that a query can use.
+
+Field         Type      Description
+-----         ----      -----------
+`type`        String    The type of the object; see [Object Types](#query_object_types).
+`name`        String    The name of the layer or group.
+`classname`   String    The classname of the entity. For the world, this is `worldspawn`.
+`properties`  Map       The properties of the entity, mapping each property key to its value, e.g. `properties.targetname`.
+`entity`      Map       The entity that the brush or patch belongs to, or for a face, the entity that its brush belongs to. It has the fields `classname` and `properties`. For brushes and patches that don't belong to a brush entity, this is the world.
+`materials`   Array     The names of the materials used by the brush or patch, each name appearing once.
+`material`    String    The name of the material of the face.
+`normal`      Vec3      The normal of the face, a vector of length 1 that points away from the brush.
+`tags`        Array     The names of the [smart tags](#game_configuration_files_tags) that match the object, such as `Detail` or `Trigger`. Which tags exist depends on the game configuration.
+`bounds`      BBox      The bounding box of the object.
+`center`      Vec3      The center of the bounding box of the object.
+`layerName`   String    The name of the layer that contains the object. For a layer, this is its own name.
+`groupName`   String    The name of the innermost group that contains the object, or `undefined` if it isn't in a group.
+`visible`     Boolean   Whether the object is visible. For a face, whether its brush is visible.
+`locked`      Boolean   Whether the object is locked. For a face, whether its brush is locked.
+
+Not every object type has every field. The following table shows which fields are available for which object types.
+
+Field         World  Layer  Group  Entity  Brush  Patch  Face
+-----         -----  -----  -----  ------  -----  -----  ----
+`type`        ✓      ✓      ✓      ✓       ✓      ✓      ✓
+`name`               ✓      ✓
+`classname`   ✓                    ✓
+`properties`  ✓                    ✓
+`entity`                                   ✓      ✓      ✓
+`materials`                                ✓      ✓
+`material`                                               ✓
+`normal`                                                 ✓
+`tags`        ✓                    ✓       ✓      ✓      ✓
+`bounds`             ✓      ✓      ✓       ✓      ✓      ✓
+`center`             ✓      ✓      ✓       ✓      ✓      ✓
+`layerName`          ✓      ✓      ✓       ✓      ✓      ✓
+`groupName`          ✓      ✓      ✓       ✓      ✓      ✓
+`visible`     ✓      ✓      ✓      ✓       ✓      ✓      ✓
+`locked`      ✓      ✓      ✓      ✓       ✓      ✓      ✓
+
+### Which Objects a Query Searches {#query_domain}
+
+Since a field that an object doesn't have evaluates to `undefined`, a query could match objects that it isn't meant for. For example, `!(classname is "func_detail")` would match every brush, simply because brushes don't have a classname. To avoid this, TrenchBroom evaluates a query only for the types of objects that it applies to, which it determines as follows.
+
+- A field limits the search to the object types that have it. For example, `classname` limits it to the world and entities, while `materials` limits it to brushes and patches. The fields `type`, `visible`, and `locked` are available for every object type and don't limit the search.
+- A part that only depends on `type` limits the search to the types for which it is true. For example, `type is brush` limits the search to brushes, `type in [brush, patch]` limits it to brushes and patches, and `type != brush` limits it to every type except brushes.
+- Two parts combined with `&&` only search object types that both parts allow, so `classname is "light" && materials like "*sky*"` finds nothing. Two parts combined with `||` search object types that either part allows, but each part only finds objects of the types that it allows. For example, in `!(classname is "func_detail") || materials like "*sky*"`, the first part finds only the world and entities, and the second part finds only brushes and patches.
+- If nothing limits the search, it covers every object type except faces.
+
+A query finds either objects or brush faces, but never both. It finds faces only if the rules above limit it to faces alone, as in `material like "sky*"` or `type is face && tags contains "Clip"`. Otherwise, faces are not searched at all.
+
+Since finding a layer selects all objects in it, a query likewise finds layers only if the rules above limit it to layers alone, as in `type is layer && name like "Combat*"`. Otherwise, layers are not searched at all, so `name like "Combat*"` finds only groups, and `bounds intersects bbox(vec(-512, -512, 0), vec(512, 512, 256))` doesn't select everything in a layer just because the layer overlaps the box.
+
+### Examples
+
+Query                                                              Finds
+-----                                                              -----
+`classname is "light"`                                             All light entities.
+`classname like "monster_*"`                                       All entities whose classname begins with `monster_`.
+`classname is "light" && properties.light > 300`                   All lights brighter than 300.
+`properties contains "target"`                                     All entities that have a `target` property.
+`properties.targetname is "door1"`                                 All entities whose `targetname` is `door1`.
+`properties like "door1"`                                          All entities with a property key or value that contains `door1`.
+`!(classname like "info_*")`                                       The world and all entities whose classname doesn't begin with `info_`.
+`type is brush`                                                    All brushes.
+`type in [brush, patch] && layerName is "Details"`                 All brushes and patches in the layer named `Details`.
+`type is group && name like "Hallway*"`                            All groups whose name begins with `Hallway`.
+`groupName is "Hallway"`                                           All objects in the group named `Hallway`, if that group is open.
+`entity.classname is "func_door"`                                  All brushes and patches that belong to a `func_door` entity.
+`entity.classname is "worldspawn"`                                 All brushes and patches that don't belong to a brush entity.
+`materials like "*trigger*"`                                       All brushes and patches that use a material whose name contains `trigger`.
+`tags contains "Detail"`                                           All objects that match the smart tag `Detail`.
+`visible && !locked`                                               All visible objects that aren't locked.
+`center.z < -1024`                                                 All objects whose center lies below a height of -1024.
+`center distanceTo vec(0, 0, 0) < 512`                             All objects whose center lies within 512 units of the origin.
+`bbox(vec(-512, -512, 0), vec(512, 512, 256)) contains bounds`     All objects that lie entirely inside the given box.
+`bounds intersects bbox(vec(-512, -512, 0), vec(512, 512, 256))`   All objects that overlap the given box.
+`material like "sky*"`                                             All faces whose material name begins with `sky`.
+`normal.z > 0.7`                                                   All faces that face upward, such as floors and gentle slopes.
+`material like "*water*" && normal.z > 0.7`                        All upward-facing faces with a material whose name contains `water`.
 
 ## Solving Problems
 
@@ -2427,6 +2876,8 @@ The syntax for adding display models is identical in all entity definition files
 In ENT files, the model definitions are given as XML attribute values of the `<point />` element, e.g.
 
     <point model="..." />
+
+ENT files often give a plain model path without quotes, such as `<point model="progs/armor.mdl" />`. Therefore, TrenchBroom only interprets the attribute value as an expression if it starts with a brace or a quote. Any other value is used as the model path as is.
 
 Thereby, the ellipsis contains the actual information about the model to display. You can use TrenchBroom's [expression language](#expression_language) to define the actual models. Each entity definition should contain only one model definition, and the expression in the model definition should evaluate either to a value of type string or to a value of type map. If the expression evaluates to a map, it must have the following structure:
 
@@ -2811,10 +3262,12 @@ The game configuration files are versioned. Whenever a breaking change to the ga
 
 **Current Versions**
 
-TrenchBroom currently supports game config version 9.
+TrenchBroom currently supports game config versions 9 and 10.
 
 **Version History**
 
+* Version 10
+  - Backslashes in strings are only special if they precede the enclosing quote character (see Names and Literals in the [expression language](#expression_language) section). Version 9 files are still read with the old rule, where every backslash escapes a following backslash or quote character.
 * Version 9
   - Adapt to terminology change: `texture` renamed to `material`
 * Version 8
@@ -2934,6 +3387,7 @@ Example                                   Description
 -------                                   -----------
 `"scale": 2`                              A fixed uniform scale factor of `2`.
 `"scale": "1 2 3"`                        A fixed non-uniform scale factor scaling X by 1, Y by 2 and Z by 3.
+`"scale": vec(1, 2, 3)`                   A fixed non-uniform scale factor scaling X by 1, Y by 2 and Z by 3, using a `Vec3` value directly.
 `"scale": modelscale`                     Use the value of the entities' `modelscale` property.
 `"scale": [ modelscale, modelscale_vec ]` Try the individual values in the array until we find one that doesn't evaluate to `Undefined` or `Null`.
 

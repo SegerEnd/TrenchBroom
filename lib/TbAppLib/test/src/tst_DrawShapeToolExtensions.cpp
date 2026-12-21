@@ -25,9 +25,11 @@
 #include "ui/DrawShapeToolParameters.h"
 #include "ui/MapDocumentFixture.h"
 
-#include "kd/range_fold.h"
+#include "kd/ranges/fold.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
 namespace tb::ui
 {
@@ -466,13 +468,130 @@ TEST_CASE("DrawShapeToolArchExtension")
           CHECK(brushes.size() == 5u);
 
           CHECK(
-            kdl::fold_left_first(
+            kdl::ranges::fold_left_first(
               brushes
                 | std::views::transform([](const auto& brush) { return brush.bounds(); }),
               [](const auto& lhs, const auto& rhs) { return vm::merge(lhs, rhs); })
             == bounds);
         })
       | kdl::transform_error([](const auto& e) { FAIL(e); });
+  }
+
+  SECTION("createBrushes wires createSpandrel to the brush builder")
+  {
+    const auto bounds = vm::bbox3d{{-128, -64, 0}, {128, 64, 64}};
+    parameters.setAxis(vm::axis::y);
+    parameters.setCircleShape(mdl::EdgeAlignedCircle{8});
+    parameters.setThickness(16.0);
+    parameters.setCreateSpandrel(true);
+
+    extension.createBrushes(bounds, parameters)
+      | kdl::transform([&](const auto& brushes) { CHECK(brushes.size() == 7u); })
+      | kdl::transform_error([](const auto& e) { FAIL(e); });
+  }
+}
+
+TEST_CASE("DrawShapeToolRockExtension")
+{
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.create();
+  auto extension = DrawShapeToolRockExtension{document};
+  auto parameters = DrawShapeToolParameters{};
+
+  SECTION("createBrushes")
+  {
+    const auto bounds = vm::bbox3d{{-64, -64, -64}, {64, 64, 64}};
+    const auto result = extension.createBrushes(bounds, parameters);
+    REQUIRE(result.is_success());
+    REQUIRE(!result.value().empty());
+  }
+
+  SECTION("createBrushes exactly fills the given bounds")
+  {
+    const auto bounds = vm::bbox3d{{-64, -64, -64}, {64, 64, 64}};
+
+    extension.createBrushes(bounds, parameters)
+      | kdl::transform([&](const auto& brushes) {
+          CHECK(
+            kdl::ranges::fold_left_first(
+              brushes
+                | std::views::transform([](const auto& brush) { return brush.bounds(); }),
+              [](const auto& lhs, const auto& rhs) { return vm::merge(lhs, rhs); })
+            == bounds);
+        })
+      | kdl::transform_error([](const auto& e) { FAIL(e); });
+  }
+
+  SECTION("Create different rock types")
+  {
+    const auto bounds = vm::bbox3d{{-64, -64, -64}, {64, 64, 64}};
+    const auto rockType = GENERATE(from_range(mdl::RockTypes));
+
+    parameters.setRockType(rockType);
+    const auto result = extension.createBrushes(bounds, parameters);
+    REQUIRE(result.is_success());
+    REQUIRE(!result.value().empty());
+  }
+
+  SECTION("createBrushes wires the seed to the brush builder")
+  {
+    const auto bounds = vm::bbox3d{{-64, -64, -64}, {64, 64, 64}};
+
+    parameters.setRockSeed(1);
+    const auto result1 = extension.createBrushes(bounds, parameters);
+    REQUIRE(result1.is_success());
+
+    parameters.setRockSeed(2);
+    const auto result2 = extension.createBrushes(bounds, parameters);
+    REQUIRE(result2.is_success());
+
+    CHECK(result1.value()[0].vertexPositions() != result2.value()[0].vertexPositions());
+  }
+
+  SECTION("createBrushes wires the detail to the brush builder")
+  {
+    const auto bounds = vm::bbox3d{{-64, -64, -64}, {64, 64, 64}};
+    parameters.setRockType(mdl::RockType::Boulder);
+
+    parameters.setRockDetail(0.0);
+    const auto result1 = extension.createBrushes(bounds, parameters);
+    REQUIRE(result1.is_success());
+
+    parameters.setRockDetail(1.0);
+    const auto result2 = extension.createBrushes(bounds, parameters);
+    REQUIRE(result2.is_success());
+
+    CHECK(result1.value()[0].faceCount() != result2.value()[0].faceCount());
+  }
+
+  SECTION("brushesWereCreated")
+  {
+    parameters.setRockSeed(7);
+
+    SECTION("increments the seed if enabled")
+    {
+      parameters.setIncrementRockSeed(true);
+
+      extension.brushesWereCreated(parameters);
+      CHECK(parameters.rockSeed() == 8);
+    }
+
+    SECTION("does not change the seed if disabled")
+    {
+      parameters.setIncrementRockSeed(false);
+
+      extension.brushesWereCreated(parameters);
+      CHECK(parameters.rockSeed() == 7);
+    }
+
+    SECTION("wraps around after the largest seed")
+    {
+      parameters.setIncrementRockSeed(true);
+      parameters.setRockSeed(DrawShapeToolParameters::MaxRockSeed);
+
+      extension.brushesWereCreated(parameters);
+      CHECK(parameters.rockSeed() == 0);
+    }
   }
 }
 
@@ -485,10 +604,15 @@ TEST_CASE("DrawShapeToolParameters")
     REQUIRE(parameters.axis() == vm::axis::z);
     REQUIRE(parameters.hollow() == false);
     REQUIRE(parameters.thickness() == 16.0);
+    REQUIRE(parameters.createSpandrel() == false);
     REQUIRE(parameters.numRings() == 8);
     REQUIRE(parameters.accuracy() == 1);
     REQUIRE(parameters.stepHeight() == 16.0);
     REQUIRE(parameters.stairDirection() == DrawShapeToolParameters::StairDirection::PosX);
+    REQUIRE(parameters.rockType() == mdl::RockType::Boulder);
+    REQUIRE(parameters.rockDetail() == 0.5);
+    REQUIRE(parameters.rockSeed() == 0);
+    REQUIRE(parameters.incrementRockSeed() == false);
   }
 
   SECTION("Axis modifications")
@@ -547,6 +671,27 @@ TEST_CASE("DrawShapeToolParameters")
 
     parameters.setThickness(8.0);
     REQUIRE(parameters.thickness() == 8.0);
+    CHECK(parametersDidChange.notifications.size() == 2u);
+  }
+
+  SECTION("CreateSpandrel modifications")
+  {
+    auto parametersDidChange = Observer<>{parameters.parametersDidChangeNotifier};
+
+    REQUIRE(parameters.createSpandrel() == false);
+
+    parameters.setCreateSpandrel(false);
+    CHECK(parametersDidChange.notifications.empty());
+
+    parameters.setCreateSpandrel(true);
+    REQUIRE(parameters.createSpandrel() == true);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+
+    parameters.setCreateSpandrel(true);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+
+    parameters.setCreateSpandrel(false);
+    REQUIRE(parameters.createSpandrel() == false);
     CHECK(parametersDidChange.notifications.size() == 2u);
   }
 
@@ -631,6 +776,76 @@ TEST_CASE("DrawShapeToolParameters")
 
     parameters.setCircleShape(mdl::EdgeAlignedCircle{12});
     CHECK(parametersDidChange.notifications.size() == 1u);
+  }
+
+  SECTION("RockType modifications")
+  {
+    auto parametersDidChange = Observer<>{parameters.parametersDidChangeNotifier};
+
+    parameters.setRockType(mdl::RockType::Boulder);
+    CHECK(parametersDidChange.notifications.empty());
+
+    parameters.setRockType(mdl::RockType::Strata);
+    REQUIRE(parameters.rockType() == mdl::RockType::Strata);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+
+    parameters.setRockType(mdl::RockType::Strata);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+
+    parameters.setRockType(mdl::RockType::Cluster);
+    REQUIRE(parameters.rockType() == mdl::RockType::Cluster);
+    CHECK(parametersDidChange.notifications.size() == 2u);
+  }
+
+  SECTION("RockDetail modifications")
+  {
+    auto parametersDidChange = Observer<>{parameters.parametersDidChangeNotifier};
+
+    parameters.setRockDetail(0.5);
+    CHECK(parametersDidChange.notifications.empty());
+
+    parameters.setRockDetail(1.0);
+    REQUIRE(parameters.rockDetail() == 1.0);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+
+    parameters.setRockDetail(1.0);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+  }
+
+  SECTION("RockSeed modifications")
+  {
+    auto parametersDidChange = Observer<>{parameters.parametersDidChangeNotifier};
+
+    parameters.setRockSeed(0);
+    CHECK(parametersDidChange.notifications.empty());
+
+    parameters.setRockSeed(DrawShapeToolParameters::MaxRockSeed);
+    REQUIRE(parameters.rockSeed() == DrawShapeToolParameters::MaxRockSeed);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+
+    parameters.setRockSeed(DrawShapeToolParameters::MaxRockSeed);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+  }
+
+  SECTION("IncrementRockSeed modifications")
+  {
+    auto parametersDidChange = Observer<>{parameters.parametersDidChangeNotifier};
+
+    REQUIRE(parameters.incrementRockSeed() == false);
+
+    parameters.setIncrementRockSeed(false);
+    CHECK(parametersDidChange.notifications.empty());
+
+    parameters.setIncrementRockSeed(true);
+    REQUIRE(parameters.incrementRockSeed() == true);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+
+    parameters.setIncrementRockSeed(true);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+
+    parameters.setIncrementRockSeed(false);
+    REQUIRE(parameters.incrementRockSeed() == false);
+    CHECK(parametersDidChange.notifications.size() == 2u);
   }
 }
 

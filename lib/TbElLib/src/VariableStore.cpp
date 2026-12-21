@@ -66,21 +66,11 @@ bool operator==(const VariableStore& lhs, const VariableStore& rhs)
          });
 }
 
-bool operator!=(const VariableStore& lhs, const VariableStore& rhs)
-{
-  return !(lhs == rhs);
-}
-
 VariableTable::VariableTable() = default;
 
 VariableTable::VariableTable(Table variables)
   : m_variables{std::move(variables)}
 {
-}
-
-VariableStore* VariableTable::clone() const
-{
-  return new VariableTable(m_variables);
 }
 
 size_t VariableTable::size() const
@@ -108,11 +98,6 @@ void VariableTable::set(std::string name, Value value)
 }
 
 NullVariableStore::NullVariableStore() = default;
-
-VariableStore* NullVariableStore::clone() const
-{
-  return new NullVariableStore{};
-}
 
 size_t NullVariableStore::size() const
 {

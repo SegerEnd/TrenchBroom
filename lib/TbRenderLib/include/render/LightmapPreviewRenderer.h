@@ -31,12 +31,12 @@ namespace tb
 namespace gl
 {
 class Material;
-class MaterialManager;
 } // namespace gl
 
 namespace mdl
 {
 struct LightmapPreview;
+class MaterialManager;
 class TagManager;
 } // namespace mdl
 
@@ -83,7 +83,7 @@ public:
    */
   LightmapPreviewRenderer(
     const mdl::LightmapPreview& preview,
-    const gl::MaterialManager& materialManager,
+    const mdl::MaterialManager& materialManager,
     const mdl::TagManager& tagManager);
 
   void prepare(gl::Gl& gl, gl::VboManager& vboManager) override;

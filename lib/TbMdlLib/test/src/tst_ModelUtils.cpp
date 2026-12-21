@@ -59,29 +59,26 @@ TEST_CASE("ModelUtils")
 
     auto worldNode = WorldNode{{}, {}, mapFormat};
 
-    auto* layerNode = new LayerNode{Layer{"layer"}};
-    auto* groupNode = new GroupNode{Group{"group"}};
-    auto* entityNode = new EntityNode{Entity{}};
-    auto* brushNode = new BrushNode{
-      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
+    auto* layerNode = &worldNode.addChild(std::make_unique<LayerNode>(Layer{"layer"}));
+    auto* groupNode = &layerNode->addChild(std::make_unique<GroupNode>(Group{"group"}));
+    auto* entityNode = &groupNode->addChild(std::make_unique<EntityNode>(Entity{}));
+    auto* brushNode = &groupNode->addChild(std::make_unique<BrushNode>(
+      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()));
 
     // clang-format off
-    auto* patchNode = new PatchNode{BezierPatch{3, 3, {
+    auto* patchNode = &layerNode->addChild(std::make_unique<PatchNode>(BezierPatch{3, 3, {
       {0, 0, 0}, {1, 0, 1}, {2, 0, 0},
       {0, 1, 1}, {1, 1, 2}, {2, 1, 1},
-      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}};
+      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}));
     // clang-format on
 
-    groupNode->addChildren({entityNode, brushNode});
-    layerNode->addChildren({groupNode, patchNode});
-    worldNode.addChild(layerNode);
 
-    CHECK(findContainingLayer(&worldNode) == nullptr);
-    CHECK(findContainingLayer(layerNode) == layerNode);
-    CHECK(findContainingLayer(groupNode) == layerNode);
-    CHECK(findContainingLayer(entityNode) == layerNode);
-    CHECK(findContainingLayer(brushNode) == layerNode);
-    CHECK(findContainingLayer(patchNode) == layerNode);
+    CHECK(findContainingLayer(worldNode) == nullptr);
+    CHECK(findContainingLayer(*layerNode) == layerNode);
+    CHECK(findContainingLayer(*groupNode) == layerNode);
+    CHECK(findContainingLayer(*entityNode) == layerNode);
+    CHECK(findContainingLayer(*brushNode) == layerNode);
+    CHECK(findContainingLayer(*patchNode) == layerNode);
   }
 
   SECTION("findContainingGroup")
@@ -91,31 +88,30 @@ TEST_CASE("ModelUtils")
 
     auto worldNode = WorldNode{{}, {}, mapFormat};
 
-    auto* layerNode = new LayerNode{Layer{"layer"}};
-    auto* outerGroupNode = new GroupNode{Group{"outer"}};
-    auto* innerGroupNode = new GroupNode{Group{"inner"}};
-    auto* entityNode = new EntityNode{Entity{}};
-    auto* brushNode = new BrushNode{
-      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
+    const auto layerNode = std::make_unique<LayerNode>(Layer{"layer"});
+    auto* outerGroupNode =
+      &worldNode.defaultLayer()->addChild(std::make_unique<GroupNode>(Group{"outer"}));
+    auto* innerGroupNode =
+      &outerGroupNode->addChild(std::make_unique<GroupNode>(Group{"inner"}));
+    auto* entityNode = &innerGroupNode->addChild(std::make_unique<EntityNode>(Entity{}));
+    auto* brushNode = &innerGroupNode->addChild(std::make_unique<BrushNode>(
+      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()));
 
     // clang-format off
-    auto* patchNode = new PatchNode{BezierPatch{3, 3, {
+    auto* patchNode = &outerGroupNode->addChild(std::make_unique<PatchNode>(BezierPatch{3, 3, {
       {0, 0, 0}, {1, 0, 1}, {2, 0, 0},
       {0, 1, 1}, {1, 1, 2}, {2, 1, 1},
-      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}};
+      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}));
     // clang-format on
 
-    innerGroupNode->addChildren({entityNode, brushNode});
-    outerGroupNode->addChildren({innerGroupNode, patchNode});
-    worldNode.defaultLayer()->addChild(outerGroupNode);
 
-    CHECK(findContainingGroup(&worldNode) == nullptr);
-    CHECK(findContainingGroup(layerNode) == nullptr);
-    CHECK(findContainingGroup(outerGroupNode) == nullptr);
-    CHECK(findContainingGroup(innerGroupNode) == outerGroupNode);
-    CHECK(findContainingGroup(entityNode) == innerGroupNode);
-    CHECK(findContainingGroup(brushNode) == innerGroupNode);
-    CHECK(findContainingGroup(patchNode) == outerGroupNode);
+    CHECK(findContainingGroup(worldNode) == nullptr);
+    CHECK(findContainingGroup(*layerNode) == nullptr);
+    CHECK(findContainingGroup(*outerGroupNode) == nullptr);
+    CHECK(findContainingGroup(*innerGroupNode) == outerGroupNode);
+    CHECK(findContainingGroup(*entityNode) == innerGroupNode);
+    CHECK(findContainingGroup(*brushNode) == innerGroupNode);
+    CHECK(findContainingGroup(*patchNode) == outerGroupNode);
   }
 
   SECTION("findContainingEntity")
@@ -125,38 +121,34 @@ TEST_CASE("ModelUtils")
 
     auto worldNode = WorldNode{{}, {}, mapFormat};
 
-    auto* layerNode = new LayerNode{Layer{"layer"}};
-    auto* groupNode = new GroupNode{Group{"group"}};
-    auto* entityNode = new EntityNode{Entity{}};
-    auto* structuralBrushNode = new BrushNode{
-      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
-    auto* entityBrushNode = new BrushNode{
-      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
+    auto* layerNode = &worldNode.addChild(std::make_unique<LayerNode>(Layer{"layer"}));
+    auto* groupNode = &layerNode->addChild(std::make_unique<GroupNode>(Group{"group"}));
+    auto* entityNode = &groupNode->addChild(std::make_unique<EntityNode>(Entity{}));
+    auto* structuralBrushNode = &groupNode->addChild(std::make_unique<BrushNode>(
+      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()));
+    auto* entityBrushNode = &entityNode->addChild(std::make_unique<BrushNode>(
+      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()));
 
     // clang-format off
-    auto* structuralPatchNode = new PatchNode{BezierPatch{3, 3, {
+    auto* structuralPatchNode = &groupNode->addChild(std::make_unique<PatchNode>(BezierPatch{3, 3, {
       {0, 0, 0}, {1, 0, 1}, {2, 0, 0},
       {0, 1, 1}, {1, 1, 2}, {2, 1, 1},
-      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}};
-    auto* entityPatchNode = new PatchNode{BezierPatch{3, 3, {
+      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}));
+    auto* entityPatchNode = &entityNode->addChild(std::make_unique<PatchNode>(BezierPatch{3, 3, {
       {0, 0, 0}, {1, 0, 1}, {2, 0, 0},
       {0, 1, 1}, {1, 1, 2}, {2, 1, 1},
-      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}};
+      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}));
     // clang-format on
 
-    entityNode->addChildren({entityBrushNode, entityPatchNode});
-    groupNode->addChildren({entityNode, structuralBrushNode, structuralPatchNode});
-    layerNode->addChild(groupNode);
-    worldNode.addChild(layerNode);
 
-    CHECK(findContainingEntity(&worldNode) == nullptr);
-    CHECK(findContainingEntity(layerNode) == nullptr);
-    CHECK(findContainingEntity(groupNode) == nullptr);
-    CHECK(findContainingEntity(entityNode) == nullptr);
-    CHECK(findContainingEntity(structuralBrushNode) == &worldNode);
-    CHECK(findContainingEntity(structuralPatchNode) == &worldNode);
-    CHECK(findContainingEntity(entityBrushNode) == entityNode);
-    CHECK(findContainingEntity(entityPatchNode) == entityNode);
+    CHECK(findContainingEntity(worldNode) == nullptr);
+    CHECK(findContainingEntity(*layerNode) == nullptr);
+    CHECK(findContainingEntity(*groupNode) == nullptr);
+    CHECK(findContainingEntity(*entityNode) == nullptr);
+    CHECK(findContainingEntity(*structuralBrushNode) == &worldNode);
+    CHECK(findContainingEntity(*structuralPatchNode) == &worldNode);
+    CHECK(findContainingEntity(*entityBrushNode) == entityNode);
+    CHECK(findContainingEntity(*entityPatchNode) == entityNode);
   }
 
   SECTION("findOutermostClosedGroup")
@@ -166,46 +158,45 @@ TEST_CASE("ModelUtils")
 
     auto worldNode = WorldNode{{}, {}, mapFormat};
 
-    auto* layerNode = new LayerNode{Layer{"layer"}};
-    auto* outerGroupNode = new GroupNode{Group{"outer"}};
-    auto* innerGroupNode = new GroupNode{Group{"inner"}};
-    auto* entityNode = new EntityNode{Entity{}};
-    auto* brushNode = new BrushNode{
-      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
+    const auto layerNode = std::make_unique<LayerNode>(Layer{"layer"});
+    auto* outerGroupNode =
+      &worldNode.defaultLayer()->addChild(std::make_unique<GroupNode>(Group{"outer"}));
+    auto* innerGroupNode =
+      &outerGroupNode->addChild(std::make_unique<GroupNode>(Group{"inner"}));
+    auto* entityNode = &innerGroupNode->addChild(std::make_unique<EntityNode>(Entity{}));
+    auto* brushNode = &innerGroupNode->addChild(std::make_unique<BrushNode>(
+      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()));
 
     // clang-format off
-    auto* patchNode = new PatchNode{BezierPatch{3, 3, {
+    auto* patchNode = &outerGroupNode->addChild(std::make_unique<PatchNode>(BezierPatch{3, 3, {
       {0, 0, 0}, {1, 0, 1}, {2, 0, 0},
       {0, 1, 1}, {1, 1, 2}, {2, 1, 1},
-      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}};
+      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}));
     // clang-format on
 
-    innerGroupNode->addChildren({entityNode, brushNode});
-    outerGroupNode->addChildren({innerGroupNode, patchNode});
-    worldNode.defaultLayer()->addChild(outerGroupNode);
 
     SECTION("All groups closed")
     {
-      CHECK(findOutermostClosedGroup(&worldNode) == nullptr);
-      CHECK(findOutermostClosedGroup(layerNode) == nullptr);
-      CHECK(findOutermostClosedGroup(outerGroupNode) == nullptr);
-      CHECK(findOutermostClosedGroup(innerGroupNode) == outerGroupNode);
-      CHECK(findOutermostClosedGroup(entityNode) == outerGroupNode);
-      CHECK(findOutermostClosedGroup(brushNode) == outerGroupNode);
-      CHECK(findOutermostClosedGroup(patchNode) == outerGroupNode);
+      CHECK(findOutermostClosedGroup(worldNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*layerNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*outerGroupNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*innerGroupNode) == outerGroupNode);
+      CHECK(findOutermostClosedGroup(*entityNode) == outerGroupNode);
+      CHECK(findOutermostClosedGroup(*brushNode) == outerGroupNode);
+      CHECK(findOutermostClosedGroup(*patchNode) == outerGroupNode);
     }
 
     SECTION("Outer group open")
     {
       outerGroupNode->open();
 
-      CHECK(findOutermostClosedGroup(&worldNode) == nullptr);
-      CHECK(findOutermostClosedGroup(layerNode) == nullptr);
-      CHECK(findOutermostClosedGroup(outerGroupNode) == nullptr);
-      CHECK(findOutermostClosedGroup(innerGroupNode) == nullptr);
-      CHECK(findOutermostClosedGroup(entityNode) == innerGroupNode);
-      CHECK(findOutermostClosedGroup(brushNode) == innerGroupNode);
-      CHECK(findOutermostClosedGroup(patchNode) == nullptr);
+      CHECK(findOutermostClosedGroup(worldNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*layerNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*outerGroupNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*innerGroupNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*entityNode) == innerGroupNode);
+      CHECK(findOutermostClosedGroup(*brushNode) == innerGroupNode);
+      CHECK(findOutermostClosedGroup(*patchNode) == nullptr);
     }
 
     SECTION("Both groups open")
@@ -213,13 +204,13 @@ TEST_CASE("ModelUtils")
       outerGroupNode->open();
       innerGroupNode->open();
 
-      CHECK(findOutermostClosedGroup(&worldNode) == nullptr);
-      CHECK(findOutermostClosedGroup(layerNode) == nullptr);
-      CHECK(findOutermostClosedGroup(outerGroupNode) == nullptr);
-      CHECK(findOutermostClosedGroup(innerGroupNode) == nullptr);
-      CHECK(findOutermostClosedGroup(entityNode) == nullptr);
-      CHECK(findOutermostClosedGroup(brushNode) == nullptr);
-      CHECK(findOutermostClosedGroup(patchNode) == nullptr);
+      CHECK(findOutermostClosedGroup(worldNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*layerNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*outerGroupNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*innerGroupNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*entityNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*brushNode) == nullptr);
+      CHECK(findOutermostClosedGroup(*patchNode) == nullptr);
     }
   }
 
@@ -249,7 +240,7 @@ TEST_CASE("ModelUtils")
        {2, 2, 0}},
       "material"}};
 
-    groupNode.addChild(new EntityNode{Entity{}});
+    groupNode.addChild(std::make_unique<EntityNode>(Entity{}));
 
     auto touchesAll = BrushNode{
       BrushBuilder{mapFormat, worldBounds}.createCube(24.0, "material") | kdl::value()};
@@ -324,7 +315,7 @@ TEST_CASE("ModelUtils")
        {2, 2, 0}},
       "material"}};
 
-    groupNode.addChild(new EntityNode{Entity{}});
+    groupNode.addChild(std::make_unique<EntityNode>(Entity{}));
 
     auto containsAll = BrushNode{
       BrushBuilder{mapFormat, worldBounds}.createCube(128.0, "material") | kdl::value()};
@@ -380,24 +371,22 @@ TEST_CASE("ModelUtils")
 
     auto worldNode = WorldNode{{}, {}, mapFormat};
 
-    auto* layerNode = new LayerNode{Layer{"layer"}};
-    auto* outerGroupNode = new GroupNode{Group{"outer"}};
-    auto* innerGroupNode = new GroupNode{Group{"inner"}};
-    auto* entityNode = new EntityNode{Entity{}};
-    auto* brushNode = new BrushNode{
-      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
+    worldNode.addChild(std::make_unique<LayerNode>(Layer{"layer"}));
+    auto* outerGroupNode =
+      &worldNode.defaultLayer()->addChild(std::make_unique<GroupNode>(Group{"outer"}));
+    auto* innerGroupNode =
+      &outerGroupNode->addChild(std::make_unique<GroupNode>(Group{"inner"}));
+    innerGroupNode->addChild(std::make_unique<EntityNode>(Entity{}));
+    auto* brushNode = &innerGroupNode->addChild(std::make_unique<BrushNode>(
+      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()));
 
     // clang-format off
-    auto* patchNode = new PatchNode{BezierPatch{3, 3, {
+    auto* patchNode = &outerGroupNode->addChild(std::make_unique<PatchNode>(BezierPatch{3, 3, {
       {0, 0, 0}, {1, 0, 1}, {2, 0, 0},
       {0, 1, 1}, {1, 1, 2}, {2, 1, 1},
-      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}};
+      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}));
     // clang-format on
 
-    innerGroupNode->addChildren({entityNode, brushNode});
-    outerGroupNode->addChildren({innerGroupNode, patchNode});
-    worldNode.defaultLayer()->addChild(outerGroupNode);
-    worldNode.addChild(layerNode);
 
     /*
     worldNode
@@ -447,24 +436,22 @@ TEST_CASE("ModelUtils")
 
     auto worldNode = WorldNode{{}, {}, mapFormat};
 
-    auto* layerNode = new LayerNode{Layer{"layer"}};
-    auto* outerGroupNode = new GroupNode{Group{"outer"}};
-    auto* innerGroupNode = new GroupNode{Group{"inner"}};
-    auto* entityNode = new EntityNode{Entity{}};
-    auto* brushNode = new BrushNode{
-      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
+    worldNode.addChild(std::make_unique<LayerNode>(Layer{"layer"}));
+    auto* outerGroupNode =
+      &worldNode.defaultLayer()->addChild(std::make_unique<GroupNode>(Group{"outer"}));
+    auto* innerGroupNode =
+      &outerGroupNode->addChild(std::make_unique<GroupNode>(Group{"inner"}));
+    auto* entityNode = &innerGroupNode->addChild(std::make_unique<EntityNode>(Entity{}));
+    auto* brushNode = &innerGroupNode->addChild(std::make_unique<BrushNode>(
+      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()));
 
     // clang-format off
-    auto* patchNode = new PatchNode{BezierPatch{3, 3, {
+    auto* patchNode = &outerGroupNode->addChild(std::make_unique<PatchNode>(BezierPatch{3, 3, {
       {0, 0, 0}, {1, 0, 1}, {2, 0, 0},
       {0, 1, 1}, {1, 1, 2}, {2, 1, 1},
-      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}};
+      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}));
     // clang-format on
 
-    innerGroupNode->addChildren({entityNode, brushNode});
-    outerGroupNode->addChildren({innerGroupNode, patchNode});
-    worldNode.defaultLayer()->addChild(outerGroupNode);
-    worldNode.addChild(layerNode);
 
     auto editorContext = EditorContext{};
 
@@ -498,27 +485,29 @@ TEST_CASE("ModelUtils")
 
     SECTION("Face selection")
     {
-      auto* brushNode = new BrushNode{
-        BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
+      auto* brushNode = &worldNode.defaultLayer()->addChild(std::make_unique<BrushNode>(
+        BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material")
+        | kdl::value()));
 
-      worldNode.defaultLayer()->addChild(brushNode);
       brushNode->selectFace(0);
       brushNode->selectFace(1);
 
       CHECK_THAT(
         collectSelectedBrushFaces({&worldNode}),
-        UnorderedEquals(std::vector<BrushFaceHandle>{{brushNode, 0u}, {brushNode, 1u}}));
+        UnorderedEquals(
+          std::vector<BrushFaceHandle>{{*brushNode, 0u}, {*brushNode, 1u}}));
     }
 
     SECTION("Node selection")
     {
-      auto* selectedBrushNode = new BrushNode{
-        BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
-      auto* unselectedBrushNode = new BrushNode{
-        BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
+      auto* selectedBrushNode =
+        &worldNode.defaultLayer()->addChild(std::make_unique<BrushNode>(
+          BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material")
+          | kdl::value()));
+      worldNode.defaultLayer()->addChild(std::make_unique<BrushNode>(
+        BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material")
+        | kdl::value()));
 
-      worldNode.defaultLayer()->addChild(selectedBrushNode);
-      worldNode.defaultLayer()->addChild(unselectedBrushNode);
       selectedBrushNode->select();
 
       CHECK(collectSelectedBrushFaces({&worldNode}).empty());
@@ -531,20 +520,22 @@ TEST_CASE("ModelUtils")
     constexpr auto mapFormat = MapFormat::Quake3;
 
     auto worldNode = WorldNode{{}, {}, mapFormat};
-    auto* selectableBrushNode = new BrushNode{
-      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
-    auto* unselectableBrushNode = new BrushNode{
-      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
+    auto* selectableBrushNode =
+      &worldNode.defaultLayer()->addChild(std::make_unique<BrushNode>(
+        BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material")
+        | kdl::value()));
+    auto* unselectableBrushNode =
+      &worldNode.defaultLayer()->addChild(std::make_unique<BrushNode>(
+        BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material")
+        | kdl::value()));
 
-    worldNode.defaultLayer()->addChild(selectableBrushNode);
-    worldNode.defaultLayer()->addChild(unselectableBrushNode);
     unselectableBrushNode->setLockState(LockState::Locked);
 
     auto editorContext = EditorContext{};
 
     CHECK_THAT(
       collectSelectableBrushFaces({&worldNode}, editorContext),
-      UnorderedEquals(toHandles(selectableBrushNode)));
+      UnorderedEquals(toHandles(*selectableBrushNode)));
   }
 
   SECTION("computeLogicalBounds")
@@ -554,24 +545,22 @@ TEST_CASE("ModelUtils")
 
     auto worldNode = WorldNode{{}, {}, mapFormat};
 
-    auto* layerNode = new LayerNode{Layer{"layer"}};
-    auto* outerGroupNode = new GroupNode{Group{"outer"}};
-    auto* innerGroupNode = new GroupNode{Group{"inner"}};
-    auto* entityNode = new EntityNode{Entity{}};
-    auto* brushNode = new BrushNode{
-      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
+    auto* layerNode = &worldNode.addChild(std::make_unique<LayerNode>(Layer{"layer"}));
+    auto* outerGroupNode =
+      &worldNode.defaultLayer()->addChild(std::make_unique<GroupNode>(Group{"outer"}));
+    auto* innerGroupNode =
+      &outerGroupNode->addChild(std::make_unique<GroupNode>(Group{"inner"}));
+    auto* entityNode = &innerGroupNode->addChild(std::make_unique<EntityNode>(Entity{}));
+    auto* brushNode = &innerGroupNode->addChild(std::make_unique<BrushNode>(
+      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()));
 
     // clang-format off
-    auto* patchNode = new PatchNode{BezierPatch{3, 3, {
+    auto* patchNode = &outerGroupNode->addChild(std::make_unique<PatchNode>(BezierPatch{3, 3, {
       {0, 0, 0}, {1, 0, 1}, {2, 0, 0},
       {0, 1, 1}, {1, 1, 2}, {2, 1, 1},
-      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}};
+      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}));
     // clang-format on
 
-    innerGroupNode->addChildren({entityNode, brushNode});
-    outerGroupNode->addChildren({innerGroupNode, patchNode});
-    worldNode.defaultLayer()->addChild(outerGroupNode);
-    worldNode.addChild(layerNode);
 
     transformNode(*brushNode, vm::translation_matrix(vm::vec3d{64, 0, 0}), worldBounds);
 
@@ -598,24 +587,22 @@ TEST_CASE("ModelUtils")
 
     auto worldNode = WorldNode{{}, {}, mapFormat};
 
-    auto* layerNode = new LayerNode{Layer{"layer"}};
-    auto* outerGroupNode = new GroupNode{Group{"outer"}};
-    auto* innerGroupNode = new GroupNode{Group{"inner"}};
-    auto* entityNode = new EntityNode{Entity{}};
-    auto* brushNode = new BrushNode{
-      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()};
+    auto* layerNode = &worldNode.addChild(std::make_unique<LayerNode>(Layer{"layer"}));
+    auto* outerGroupNode =
+      &worldNode.defaultLayer()->addChild(std::make_unique<GroupNode>(Group{"outer"}));
+    auto* innerGroupNode =
+      &outerGroupNode->addChild(std::make_unique<GroupNode>(Group{"inner"}));
+    auto* entityNode = &innerGroupNode->addChild(std::make_unique<EntityNode>(Entity{}));
+    auto* brushNode = &innerGroupNode->addChild(std::make_unique<BrushNode>(
+      BrushBuilder{mapFormat, worldBounds}.createCube(64.0, "material") | kdl::value()));
 
     // clang-format off
-    auto* patchNode = new PatchNode{BezierPatch{3, 3, {
+    auto* patchNode = &outerGroupNode->addChild(std::make_unique<PatchNode>(BezierPatch{3, 3, {
       {0, 0, 0}, {1, 0, 1}, {2, 0, 0},
       {0, 1, 1}, {1, 1, 2}, {2, 1, 1},
-      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}};
+      {0, 2, 0}, {1, 2, 1}, {2, 2, 0} }, "material"}));
     // clang-format on
 
-    innerGroupNode->addChildren({entityNode, brushNode});
-    outerGroupNode->addChildren({innerGroupNode, patchNode});
-    worldNode.defaultLayer()->addChild(outerGroupNode);
-    worldNode.addChild(layerNode);
 
     transformNode(*brushNode, vm::translation_matrix(vm::vec3d{64, 0, 0}), worldBounds);
 
@@ -694,8 +681,8 @@ TEST_CASE("ModelUtils")
     // Boxes are 64 tall sitting on z=0, so every top face lands on the same plane (z=64).
     // Laying them out in xy makes the coplanar regions easy to reason about.
     const auto boxBounds = [&](const vm::bbox3d& bounds) {
-      auto* node = new BrushNode{builder.createCuboid(bounds, "material") | kdl::value()};
-      worldNode.defaultLayer()->addChild(node);
+      auto* node = &worldNode.defaultLayer()->addChild(std::make_unique<BrushNode>(
+        builder.createCuboid(bounds, "material") | kdl::value()));
       return node;
     };
 
@@ -705,7 +692,7 @@ TEST_CASE("ModelUtils")
       };
 
     const auto topFace = [](auto* node) {
-      return BrushFaceHandle{node, *node->brush().findFace(vm::vec3d{0, 0, 1})};
+      return BrushFaceHandle{*node, *node->brush().findFace(vm::vec3d{0, 0, 1})};
     };
 
     SECTION("Single cube selects only the clicked face")

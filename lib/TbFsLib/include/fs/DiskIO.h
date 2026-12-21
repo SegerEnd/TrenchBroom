@@ -21,16 +21,15 @@
 
 #include "base/Result.h"
 #include "fs/File.h"
+#include "fs/FileStamp.h"
 #include "fs/PathMatcher.h"
-
-#include "kd/filesystem_utils.h"
 
 #include <fmt/format.h>
 #include <fmt/std.h>
 
 #include <filesystem>
-#include <fstream>
 #include <memory>
+#include <optional>
 
 namespace tb::fs
 {
@@ -45,45 +44,18 @@ std::filesystem::path fixPath(const std::filesystem::path& path);
 
 PathInfo pathInfo(const std::filesystem::path& path);
 
+/**
+ * Returns a stamp that identifies the current state of the file at the given path, or
+ * nullopt if the given path does not denote a file.
+ */
+std::optional<DiskFileStamp> fileStamp(const std::filesystem::path& path);
+
 Result<std::vector<std::filesystem::path>> find(
   const std::filesystem::path& path,
   const TraversalMode& traversalMode,
   const PathMatcher& pathMatcher = matchAnyPath);
 
 Result<std::shared_ptr<CFile>> openFile(const std::filesystem::path& path);
-
-template <typename Stream, typename F>
-auto withStream(
-  const std::filesystem::path& path, const std::ios::openmode mode, const F& function)
-{
-  return kdl::with_stream<Stream, F>(path, mode, function);
-}
-
-template <typename F>
-auto withInputStream(
-  const std::filesystem::path& path, const std::ios::openmode mode, const F& function)
-{
-  return withStream<std::ifstream>(path, mode, function);
-}
-
-template <typename F>
-auto withInputStream(const std::filesystem::path& path, const F& function)
-{
-  return withStream<std::ifstream>(path, std::ios_base::in, function);
-}
-
-template <typename F>
-auto withOutputStream(
-  const std::filesystem::path& path, const std::ios::openmode mode, const F& function)
-{
-  return withStream<std::ofstream>(path, mode, function);
-}
-
-template <typename F>
-auto withOutputStream(const std::filesystem::path& path, const F& function)
-{
-  return withStream<std::ofstream>(path, std::ios_base::out, function);
-}
 
 Result<bool> createDirectory(const std::filesystem::path& path);
 

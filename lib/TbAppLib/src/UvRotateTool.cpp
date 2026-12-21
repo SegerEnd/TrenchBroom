@@ -25,12 +25,12 @@
 #include "gl/Shaders.h"
 #include "gl/VboManager.h"
 #include "mdl/BrushFace.h"
+#include "mdl/BrushGeometry.h"
 #include "mdl/Hit.h"
 #include "mdl/HitFilter.h"
 #include "mdl/Map.h"
 #include "mdl/Map_Brushes.h"
 #include "mdl/PickResult.h"
-#include "mdl/Polyhedron.h"
 #include "mdl/TransactionScope.h"
 #include "mdl/UpdateBrushFaceAttributes.h"
 #include "prefs/Preferences.h"
@@ -255,8 +255,8 @@ public:
   void render(const InputState&, render::RenderContext&, render::RenderBatch& renderBatch)
     const override
   {
-    renderBatch.addOneShot(
-      new Render{m_helper, float(CenterHandleRadius), float(RotateHandleRadius), true});
+    renderBatch.addOneShot(std::make_unique<Render>(
+      m_helper, float(CenterHandleRadius), float(RotateHandleRadius), true));
   }
 };
 
@@ -354,7 +354,7 @@ void UvRotateTool::pick(const InputState& inputState, mdl::PickResult& pickResul
   }
 }
 
-std::unique_ptr<GestureTracker> UvRotateTool::acceptMouseDrag(
+std::unique_ptr<GestureTracker> UvRotateTool::doAcceptMouseDrag(
   const InputState& inputState)
 {
   contract_pre(m_helper.valid());
@@ -396,8 +396,8 @@ void UvRotateTool::render(
   const auto highlight =
     inputState.modifierKeysPressed(ModifierKeys::CtrlCmd)
     || inputState.pickResult().first(type(AngleHandleHitType)).isMatch();
-  renderBatch.addOneShot(new Render{
-    m_helper, float(CenterHandleRadius), float(RotateHandleRadius), highlight});
+  renderBatch.addOneShot(std::make_unique<Render>(
+    m_helper, float(CenterHandleRadius), float(RotateHandleRadius), highlight));
 }
 
 bool UvRotateTool::cancel()

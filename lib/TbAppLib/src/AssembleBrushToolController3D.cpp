@@ -28,7 +28,6 @@
 #include "mdl/HitAdapter.h"
 #include "mdl/HitFilter.h"
 #include "mdl/PickResult.h"
-#include "mdl/Polyhedron.h"
 #include "mdl/Polyhedron3.h"
 #include "prefs/Preferences.h"
 #include "render/RenderService.h"
@@ -159,7 +158,7 @@ private:
   Tool& tool() override { return m_tool; }
   const Tool& tool() const override { return m_tool; }
 
-  std::unique_ptr<GestureTracker> acceptMouseDrag(const InputState& inputState) override
+  std::unique_ptr<GestureTracker> doAcceptMouseDrag(const InputState& inputState) override
   {
     using namespace mdl::HitFilters;
 
@@ -253,7 +252,7 @@ private:
   Tool& tool() override { return m_tool; }
   const Tool& tool() const override { return m_tool; }
 
-  std::unique_ptr<GestureTracker> acceptMouseDrag(const InputState& inputState) override
+  std::unique_ptr<GestureTracker> doAcceptMouseDrag(const InputState& inputState) override
   {
     using namespace mdl::HitFilters;
 

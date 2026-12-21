@@ -27,8 +27,8 @@
 #include "mdl/Grid.h"
 #include "mdl/Hit.h"
 #include "mdl/Map.h"
+#include "mdl/Map_Groups.h"
 #include "mdl/Map_Nodes.h"
-#include "mdl/Map_Selection.h"
 #include "mdl/Node.h"
 #include "mdl/Transaction.h"
 #include "prefs/Preferences.h"
@@ -39,7 +39,10 @@
 #include "ui/HandleDragTracker.h"
 #include "ui/MapDocument.h"
 
+#include "kd/contracts.h"
+#include "kd/flat_map.h"
 #include "kd/ranges/concat_view.h"
+#include "kd/ranges/contains.h"
 #include "kd/ranges/to.h"
 #include "kd/vector_utils.h"
 
@@ -52,8 +55,6 @@
 #include "vm/vec.h"
 #include "vm/vec_io.h" // IWYU pragma: keep
 
-#include <array>
-#include <map>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -74,18 +75,19 @@ auto initializeFaces(const auto& faces)
   return faces | std::views::transform([](const auto& faceHandle) {
            const auto& face = faceHandle.face();
            auto polygon = face.polygon();
-           return SweepFace{std::move(polygon), faceHandle.node()->parent()};
+           return SweepFace{std::move(polygon), faceHandle.node().parent()};
          })
          | kdl::ranges::to<std::vector>();
 }
 
 auto initializeCenter(const auto& faces)
 {
-  return vm::bbox3d::merge_all(
-           std::begin(faces),
-           std::end(faces),
-           [](const auto& faceHandle) { return faceHandle.face().bounds(); })
-    .center();
+  contract_pre(!faces.empty());
+
+  return vm::bbox3d::build(faces | std::views::transform([](const auto& faceHandle) {
+                             return faceHandle.face().bounds();
+                           }))
+    ->center();
 }
 
 auto initializeNormal(const auto& faces)
@@ -326,25 +328,23 @@ void SweepTool::commitSweep()
 {
   if (!m_previewBrushes.empty())
   {
-    auto nodesToAdd = m_previewBrushes | std::views::transform([](auto& entry) {
-                        auto& [parent, childrenPtrs] = entry;
-                        auto childrenRaw =
-                          childrenPtrs | std::views::transform([](auto& childPtr) {
-                            return static_cast<mdl::Node*>(childPtr.release());
-                          })
-                          | kdl::ranges::to<std::vector>();
-                        return std::pair{parent, std::move(childrenRaw)};
-                      })
-                      | kdl::ranges::to<std::map>();
+    auto nodesToAdd =
+      kdl::flat_map<mdl::Node*, std::vector<std::unique_ptr<mdl::Node>>>{};
+    for (auto&& [parent, children] : m_previewBrushes)
+    {
+      kdl::vec_append(nodesToAdd[parent], std::move(children));
+    }
 
     m_previewBrushes.clear();
     m_brushRenderer->clear();
 
     auto& map = m_document.map();
     auto transaction = mdl::Transaction{map, "Sweep"};
-    const auto addedNodes = mdl::addNodes(map, nodesToAdd);
-    mdl::deselectAll(map);
-    mdl::selectNodes(map, addedNodes);
+    const auto addedNodes = mdl::addNodes(map, std::move(nodesToAdd));
+    const auto groupName = pref(Preferences::GroupBrushesCreatedByTools)
+                             ? std::optional<std::string>{"Sweep"}
+                             : std::nullopt;
+    mdl::selectAndGroupNodes(map, addedNodes, groupName);
     transaction.commit();
   }
 
@@ -583,7 +583,7 @@ void SweepTool::nodesWereRemoved(const std::vector<mdl::Node*>& nodes)
   {
     if (
       sourceFace.parent
-      && (kdl::vec_contains(nodes, sourceFace.parent) || sourceFace.parent->isDescendantOf(nodes)))
+      && (kdl::ranges::contains(nodes, sourceFace.parent) || sourceFace.parent->isDescendantOf(nodes)))
     {
       sourceFace.parent = nullptr;
       mustRebuild = true;

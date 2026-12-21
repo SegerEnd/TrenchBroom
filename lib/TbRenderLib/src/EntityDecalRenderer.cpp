@@ -20,14 +20,17 @@
 #include "render/EntityDecalRenderer.h"
 
 #include "gl/Material.h"
-#include "gl/MaterialManager.h"
 #include "gl/Texture.h"
+#include "mdl/AssetManager.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
 #include "mdl/DecalDefinition.h"
 #include "mdl/EditorContext.h"
 #include "mdl/EntityNode.h"
+#include "mdl/GroupNode.h"
+#include "mdl/LayerNode.h"
 #include "mdl/Map.h"
+#include "mdl/MaterialManager.h"
 #include "mdl/ModelUtils.h"
 #include "mdl/UvCoordSystem.h"
 #include "mdl/WorldNode.h"
@@ -35,6 +38,7 @@
 
 #include "kd/contracts.h"
 #include "kd/overload.h"
+#include "kd/ranges/contains.h"
 #include "kd/ranges/to.h"
 
 #include "vm/intersection.h"
@@ -158,10 +162,7 @@ EntityDecalRenderer::EntityDecalRenderer(mdl::Map& map)
 
 void EntityDecalRenderer::invalidate()
 {
-  for (auto& [ent, data] : m_entities)
-  {
-    invalidateDecalData(data);
-  }
+  m_valid = false;
 }
 
 void EntityDecalRenderer::invalidateMaterials(
@@ -262,8 +263,7 @@ void EntityDecalRenderer::updateBrush(const mdl::BrushNode& brushNode)
     const auto& editorContext = m_map.editorContext();
     const auto intersects =
       editorContext.visible(brushNode) && brushNode.intersects(*ent);
-    const auto tracked =
-      std::ranges::find(data.brushes, &brushNode) != data.brushes.end();
+    const auto tracked = kdl::ranges::contains(data.brushes, &brushNode);
 
     // if this brush is tracked by this entity or intersects, we'll need to
     // recalculate the geometry
@@ -286,8 +286,7 @@ void EntityDecalRenderer::removeBrush(const mdl::BrushNode& brushNode)
     }
 
     // if this brush is tracked by this entity, remove it and recalculate
-    const auto tracked =
-      std::ranges::find(data.brushes, &brushNode) != data.brushes.end();
+    const auto tracked = kdl::ranges::contains(data.brushes, &brushNode);
     if (tracked)
     {
       invalidateDecalData(data);
@@ -328,6 +327,36 @@ void EntityDecalRenderer::invalidateDecalData(EntityDecalData& data) const
   data.faceIndicesKey = nullptr;
 }
 
+void EntityDecalRenderer::validate()
+{
+  if (!m_valid)
+  {
+    clear();
+
+    m_map.worldNode().accept(kdl::overload(
+      [](auto&& thisLambda, mdl::WorldNode& worldNode) {
+        worldNode.visitChildren(thisLambda);
+      },
+      [](auto&& thisLambda, mdl::LayerNode& layerNode) {
+        layerNode.visitChildren(thisLambda);
+      },
+      [](auto&& thisLambda, mdl::GroupNode& groupNode) {
+        groupNode.visitChildren(thisLambda);
+      },
+      [&](const mdl::EntityNode& entityNode) { updateEntity(entityNode); },
+      [](mdl::BrushNode&) {},
+      [](mdl::PatchNode&) {}));
+
+    m_valid = true;
+  }
+
+  // update any invalidated entities if required
+  for (auto& [ent, data] : m_entities)
+  {
+    validateDecalData(*ent, data);
+  }
+}
+
 void EntityDecalRenderer::validateDecalData(
   const mdl::EntityNode& entityNode, EntityDecalData& data) const
 {
@@ -358,7 +387,7 @@ void EntityDecalRenderer::validateDecalData(
     }
   }
 
-  data.material = m_map.materialManager().material(spec->materialName);
+  data.material = m_map.assetManager().materialManager().material(spec->materialName);
   if (!data.material)
   {
     // no decal material was found, don't generate any geometry
@@ -442,12 +471,7 @@ void EntityDecalRenderer::validateDecalData(
 
 void EntityDecalRenderer::render(RenderContext&, RenderBatch& renderBatch)
 {
-  // update any invalidated entities if required
-  for (auto& [ent, data] : m_entities)
-  {
-    validateDecalData(*ent, data);
-  }
-
+  validate();
   m_faceRenderer.render(renderBatch);
 }
 

@@ -26,6 +26,8 @@
 
 #include <vector>
 
+class QLabel;
+class QStackedLayout;
 class QTableView;
 
 namespace tb
@@ -52,8 +54,11 @@ private:
   bool m_showHiddenIssues = false;
 
   bool m_valid = false;
+  int m_scrollPosition = 0;
 
+  QStackedLayout* m_stackedLayout = nullptr;
   QTableView* m_tableView = nullptr;
+  QLabel* m_validatingLabel = nullptr;
   IssueBrowserModel* m_tableModel = nullptr;
 
   SignalDelayer* m_validateSignalDelayer = nullptr;

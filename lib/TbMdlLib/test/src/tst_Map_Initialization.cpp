@@ -20,6 +20,7 @@
 #include "base/Logger.h"
 #include "fs/TestEnvironment.h"
 #include "gl/ResourceManager.h"
+#include "mdl/AssetManager.h"
 #include "mdl/Brush.h"
 #include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
@@ -33,7 +34,10 @@
 #include "mdl/PropertyDefinition.h"
 #include "mdl/TestUtils.h"
 
+#include <memory>
+
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 namespace tb::mdl
 {
@@ -220,9 +224,11 @@ TEST_CASE("Map_Initialization")
         resourceManager,
         logger)
         | kdl::transform([](auto map) {
-            REQUIRE(map->entityDefinitionManager().definitions().size() == 1);
+            REQUIRE(
+              map->assetManager().entityDefinitionManager().definitions().size() == 1);
             CHECK(
-              map->entityDefinitionManager().definitions().front().name == "some_entity");
+              map->assetManager().entityDefinitionManager().definitions().front().name
+              == "some_entity");
           })
         | kdl::transform_error([](const auto& e) { FAIL(e.msg); });
     }
@@ -249,7 +255,7 @@ TEST_CASE("Map_Initialization")
         logger)
         | kdl::transform([](auto map) {
             CHECK(
-              map->entityDefinitionManager().definitions()
+              map->assetManager().entityDefinitionManager().definitions()
               == std::vector{EntityDefinition{
                 "some_entity",
                 RgbaF{0.6f, 0.6f, 0.6f, 1.0f},
@@ -422,9 +428,11 @@ TEST_CASE("Map_Initialization")
         resourceManager,
         logger)
         | kdl::transform([&](auto map) {
-            REQUIRE(map->entityDefinitionManager().definitions().size() == 1);
+            REQUIRE(
+              map->assetManager().entityDefinitionManager().definitions().size() == 1);
             CHECK(
-              map->entityDefinitionManager().definitions().front().name == "some_entity");
+              map->assetManager().entityDefinitionManager().definitions().front().name
+              == "some_entity");
           })
         | kdl::transform_error([](auto e) { FAIL(e.msg); });
     }
@@ -456,11 +464,11 @@ TEST_CASE("Map_Initialization")
           REQUIRE(map->path() == path);
           REQUIRE(map->persistent());
 
-          auto* transientEntityNode = new EntityNode{{}};
-          addNodes(*map, {{&parentForNodes(*map), {transientEntityNode}}});
-          REQUIRE(
-            map->worldNode().defaultLayer()->children()
-            == std::vector<Node*>{transientEntityNode});
+          auto* transientEntityNode =
+            addNode(*map, parentForNodes(*map), std::make_unique<EntityNode>(Entity{}));
+          REQUIRE_THAT(
+            map->worldNode().defaultLayer()->children(),
+            Catch::Matchers::RangeEquals(std::vector<Node*>{transientEntityNode}));
           REQUIRE(map->modified());
 
           return map->reload() | kdl::transform([&](auto reloadedMap) {
@@ -469,9 +477,9 @@ TEST_CASE("Map_Initialization")
                    CHECK(reloadedMap->path() == path);
                    CHECK(reloadedMap->persistent());
                    CHECK(!reloadedMap->modified());
-                   CHECK(
-                     reloadedMap->worldNode().defaultLayer()->children()
-                     == std::vector<Node*>{});
+                   CHECK_THAT(
+                     reloadedMap->worldNode().defaultLayer()->children(),
+                     Catch::Matchers::RangeEquals(std::vector<Node*>{}));
                  });
         })
       | kdl::transform_error([](auto e) { FAIL(e.msg); });

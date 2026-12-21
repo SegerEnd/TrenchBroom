@@ -486,6 +486,9 @@ void MapWindow::createGui()
 
   setCentralWidget(layoutWrapper);
 
+  // reparenting the map view into the splitter above clears its focus
+  m_currentMapView->setFocus();
+
   restoreWidgetState(m_hSplitter);
   restoreWidgetState(m_vSplitter);
   restoreWidgetState(m_inspector);
@@ -1027,7 +1030,7 @@ bool MapWindow::saveDocument()
                  this,
                  "",
                  QString::fromStdString(
-                   fmt::format("Error while saving {}: ", map.path(), e.msg)),
+                   fmt::format("Error while saving {}: {}", map.path(), e.msg)),
                  QMessageBox::Ok);
              })
            | kdl::is_success();
@@ -1039,9 +1042,10 @@ bool MapWindow::saveDocumentAs()
 {
   auto& map = m_document->map();
 
-  const auto defaultPath = map.persistent()
-                             ? map.path()
-                             : m_appController.environmentConfig().userDataFolderPath;
+  const auto defaultPath =
+    map.persistent()
+      ? map.path()
+      : m_appController.environmentConfig().documentsFolderPath / map.path().filename();
 
   const auto newFileName = QFileDialog::getSaveFileName(
     this, tr("Save map file"), pathAsQPath(defaultPath), "Map files (*.map)");
@@ -1336,22 +1340,12 @@ void MapWindow::toggleAutoBakeLighting()
   togglePref(Preferences::AutoBakeLighting);
 }
 
-void MapWindow::reloadMaterialCollections()
+void MapWindow::reloadAssets()
 {
-  mdl::reloadMaterialCollections(m_document->map());
+  mdl::reloadAssets(m_document->map());
 }
 
-void MapWindow::reloadEntityDefinitions()
-{
-  mdl::reloadEntityDefinitions(m_document->map());
-}
-
-bool MapWindow::canReloadMaterialCollections() const
-{
-  return !m_appController.glManager().resourceManager().needsProcessing();
-}
-
-bool MapWindow::canReloadEntityDefinitions() const
+bool MapWindow::canReloadAssets() const
 {
   return !m_appController.glManager().resourceManager().needsProcessing();
 }

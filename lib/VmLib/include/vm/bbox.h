@@ -27,6 +27,8 @@
 #include "vm/vec.h"
 
 #include <array>
+#include <optional>
+#include <ranges>
 
 namespace vm
 {
@@ -44,83 +46,32 @@ class bbox
 {
 public:
   /**
-   * Helper to build a bounding box from points or other bounding boxes.
+   * Creates the smallest bounding box that contains all elements of the given range. The
+   * range can contain points or other bounding boxes, or anything else that a bounding
+   * box can be merged with. If the given range is empty, returns std::nullopt.
+   *
+   * @tparam R the range type
+   * @param r the range to build the bounding box from
+   * @return the bounding box, or std::nullopt if the given range is empty
    */
-  class builder
+  template <std::ranges::range R>
+  static constexpr std::optional<bbox> build(R&& r)
   {
-  private:
-    bbox m_bounds;
-
-  public:
-    /**
-     * Creates a new unitialized instance.
-     */
-    constexpr builder()
-      : m_bounds(false)
+    auto it = std::ranges::begin(r);
+    const auto end = std::ranges::end(r);
+    if (it == end)
     {
-      // put the bounds to an invalid state to signal that its unitialized
+      return std::nullopt;
     }
 
-    /**
-     * Returns the bounds. If the no point has been added, an empty bbox at the origin is
-     * returned.
-     */
-    constexpr const bbox& bounds() const { return m_bounds; }
-
-    /**
-     * Returns whether anything has been added to this builder.
-     */
-    constexpr bool initialized() const { return m_bounds.is_valid(); }
-
-    /**
-     * Adds the given range of points.
-     *
-     * @tparam I the iterator type
-     * @tparam G the type of the function that transforms the iterated type to a point
-     * @param cur the start of the range
-     * @param end the end of the range
-     * @param get the function that transforms the iterated type to a point
-     */
-    template <typename I, typename G = vm::identity>
-    constexpr void add(I cur, I end, G get = G())
+    auto result = bbox{*it};
+    for (++it; it != end; ++it)
     {
-      while (cur != end)
-      {
-        add(get(*cur));
-        ++cur;
-      }
+      result = merge(result, *it);
     }
 
-    /**
-     * Adds the given point.
-     */
-    constexpr void add(const vec<T, S>& point)
-    {
-      if (!initialized())
-      {
-        m_bounds.min = m_bounds.max = point;
-      }
-      else
-      {
-        m_bounds = merge(m_bounds, point);
-      }
-    }
-
-    /**
-     * Adds the given box.
-     */
-    constexpr void add(const bbox& box)
-    {
-      if (!initialized())
-      {
-        m_bounds = box;
-      }
-      else
-      {
-        m_bounds = merge(m_bounds, box);
-      }
-    }
-  };
+    return result;
+  }
 
 public:
   vec<T, S> min;
@@ -218,18 +169,6 @@ public:
     assert(is_valid());
   }
 
-private:
-  /**
-   * This constructor is used by the builder to create an invalid bbox.
-   */
-  explicit constexpr bbox(const bool)
-    : min(vec<T, S>::fill(T(1)))
-    , max(vec<T, S>::fill(T(0)))
-  {
-    assert(!is_valid());
-  }
-
-public:
   /**
    * Creates the smallest bounding box that contains all points in the given range.
    * Optionally accepts a transformation that is applied to each element of the range. The
@@ -637,13 +576,30 @@ public:
    */
   constexpr bbox<T, S> transform(const mat<T, S + 1, S + 1>& transform) const
   {
-    builder builder;
-    const auto vertices = this->vertices();
-    for (const auto& vertex : vertices)
+    if (is_affine(transform))
     {
-      builder.add(transform * vertex);
+      // Each component of a transformed vertex is a sum of products of a matrix element
+      // and a vertex component. It is smallest (largest) for the vertex that minimizes
+      // (maximizes) every product, so we only need to transform that vertex.
+      auto newMin = vec<T, S>{};
+      auto newMax = vec<T, S>{};
+      for (std::size_t i = 0; i < S; ++i)
+      {
+        for (std::size_t j = 0; j < S; ++j)
+        {
+          const auto f = transform[j][i];
+          newMin[i] += f * (f < T(0) ? max[j] : min[j]);
+          newMax[i] += f * (f < T(0) ? min[j] : max[j]);
+        }
+        newMin[i] += transform[S][i];
+        newMax[i] += transform[S][i];
+      }
+      return bbox<T, S>{newMin, newMax};
     }
-    return builder.bounds();
+
+    return *build(vertices() | std::views::transform([&](const auto& vertex) {
+                    return transform * vertex;
+                  }));
   }
 
   /**

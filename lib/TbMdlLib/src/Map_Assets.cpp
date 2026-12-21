@@ -20,7 +20,7 @@
 #include "mdl/Map_Assets.h"
 
 #include "base/Logger.h"
-#include "gl/MaterialManager.h"
+#include "mdl/AssetManager.h"
 #include "mdl/EntityModelManager.h"
 #include "mdl/GameConfig.h"
 #include "mdl/GameInfo.h"
@@ -29,12 +29,14 @@
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/Map_World.h"
+#include "mdl/MaterialManager.h"
 #include "mdl/PushSelection.h"
 #include "mdl/Transaction.h"
 #include "mdl/WorldNode.h" // IWYU pragma: keep
 
 #include "kd/optional_utils.h"
 #include "kd/ranges/to.h"
+#include "kd/string_compare_natural.h"
 #include "kd/string_utils.h"
 
 #include <fmt/format.h>
@@ -47,6 +49,15 @@ namespace tb::mdl
 {
 namespace
 {
+
+struct PathLessNatural
+{
+  bool operator()(
+    const std::filesystem::path& lhs, const std::filesystem::path& rhs) const
+  {
+    return kdl::ci::string_less_natural{}(lhs.string(), rhs.string());
+  }
+};
 
 std::optional<EntityDefinitionFileSpec> defaultEntityDefinitionFile(const Map& map)
 {
@@ -96,26 +107,30 @@ std::vector<std::filesystem::path> enabledMaterialCollections(const Map& map)
   {
     const auto strs = kdl::str_split(*materialCollectionStr, ";");
     return kdl::vec_sort_and_remove_duplicates(
-      strs
-      | std::views::transform([](const auto& str) { return std::filesystem::path{str}; })
-      | kdl::ranges::to<std::vector>());
+      strs | std::views::transform([](const auto& str) {
+        return std::filesystem::path{str};
+      }) | kdl::ranges::to<std::vector>(),
+      PathLessNatural{});
   }
 
   // Otherwise, enable all material collections
   return kdl::vec_sort_and_remove_duplicates(
-    map.materialManager().collections()
-    | std::views::transform([](const auto& collection) { return collection.path(); })
-    | kdl::ranges::to<std::vector>());
+    map.assetManager().materialManager().collections()
+      | std::views::transform([](const auto& collection) { return collection.path(); })
+      | kdl::ranges::to<std::vector>(),
+    PathLessNatural{});
 }
 
 std::vector<std::filesystem::path> disabledMaterialCollections(const Map& map)
 {
   auto materialCollections = kdl::vec_sort_and_remove_duplicates(
-    map.materialManager().collections()
-    | std::views::transform([](const auto& collection) { return collection.path(); })
-    | kdl::ranges::to<std::vector>());
+    map.assetManager().materialManager().collections()
+      | std::views::transform([](const auto& collection) { return collection.path(); })
+      | kdl::ranges::to<std::vector>(),
+    PathLessNatural{});
 
-  return kdl::set_difference(materialCollections, enabledMaterialCollections(map));
+  return kdl::set_difference(
+    materialCollections, enabledMaterialCollections(map), PathLessNatural{});
 }
 
 void setEnabledMaterialCollections(
@@ -127,7 +142,7 @@ void setEnabledMaterialCollections(
   deselectAll(map);
 
   const auto enabledMaterialCollectionStr = kdl::str_join(
-    kdl::vec_sort_and_remove_duplicates(enabledMaterialCollections)
+    kdl::vec_sort_and_remove_duplicates(enabledMaterialCollections, PathLessNatural{})
       | std::views::transform([](const auto& path) { return path.string(); })
       | kdl::ranges::to<std::vector>(),
     ";");
@@ -143,27 +158,13 @@ void setEnabledMaterialCollections(
   transaction.finish(success);
 }
 
-void reloadMaterialCollections(Map& map)
+void reloadAssets(Map& map)
 {
-  const auto nodes = std::vector<Node*>{&map.worldNode()};
-  const auto notifyNodes =
-    NotifyBeforeAndAfter{map.nodesWillChangeNotifier, map.nodesDidChangeNotifier, nodes};
-  const auto notifyMaterialCollections = NotifyBeforeAndAfter{
-    map.materialCollectionsWillChangeNotifier, map.materialCollectionsDidChangeNotifier};
+  const auto notifyAssets =
+    NotifyBeforeAndAfter{map.assetsWillChangeNotifier, map.assetsDidChangeNotifier};
 
-  map.logger().info() << "Reloading material collections";
-  // materialCollectionsDidChange will load the collections again
-}
-
-void reloadEntityDefinitions(Map& map)
-{
-  const auto nodes = std::vector<Node*>{&map.worldNode()};
-  const auto notifyNodes =
-    NotifyBeforeAndAfter{map.nodesWillChangeNotifier, map.nodesDidChangeNotifier, nodes};
-  const auto notifyEntityDefinitions = NotifyBeforeAndAfter{
-    map.entityDefinitionsWillChangeNotifier, map.entityDefinitionsDidChangeNotifier};
-
-  map.logger().info() << "Reloading entity definitions";
+  map.logger().info() << "Reloading assets";
+  // assetsDidChange will load the assets again
 }
 
 } // namespace tb::mdl

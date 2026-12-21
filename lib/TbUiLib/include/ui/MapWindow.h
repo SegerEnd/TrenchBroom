@@ -247,10 +247,8 @@ public:
 
   void toggleAutoBakeLighting();
 
-  void reloadMaterialCollections();
-  void reloadEntityDefinitions();
-  bool canReloadMaterialCollections() const;
-  bool canReloadEntityDefinitions() const;
+  void reloadAssets();
+  bool canReloadAssets() const;
 
   void closeDocument();
 

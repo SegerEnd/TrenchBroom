@@ -20,12 +20,13 @@
 #include "ui/DrawShapeTool.h"
 
 #include "base/Logger.h"
+#include "base/PreferenceManager.h"
 #include "mdl/Brush.h" // IWYU pragma: keep
 #include "mdl/BrushNode.h"
 #include "mdl/Map.h"
 #include "mdl/Map_Nodes.h"
-#include "mdl/Map_Selection.h"
 #include "mdl/Transaction.h"
+#include "prefs/Preferences.h"
 #include "ui/DrawShapeToolExtensionManager.h"
 #include "ui/MapDocument.h"
 
@@ -45,11 +46,14 @@ DrawShapeTool::DrawShapeTool(MapDocument& document)
     auto& map = m_document.map();
     if (const auto bounds = map.selectionBounds())
     {
-      auto transaction = mdl::Transaction{map, "Apply shape parameters"};
       update(*bounds);
-      mdl::removeSelectedNodes(map);
-      createBrushes();
-      transaction.commit();
+      if (hasBrushes())
+      {
+        auto transaction = mdl::Transaction{map, "Apply shape parameters"};
+        mdl::removeSelectedNodes(map);
+        createBrushes(groupNameForCreatedBrushes());
+        transaction.commit();
+      }
     }
   });
 }
@@ -64,7 +68,7 @@ void DrawShapeTool::update(const vm::bbox3d& bounds)
       | kdl::ranges::to<std::vector>());
   }) | kdl::transform_error([&](auto e) {
     clearBrushes();
-    m_document.logger().error() << "Could not update brushes: " << e;
+    m_document.logger().error() << "Could not update brushes: " << e.msg;
   });
 }
 
@@ -84,34 +88,16 @@ DrawShapeToolExtensionManager& DrawShapeTool::extensionManager()
   return m_extensionManager;
 }
 
-void DrawShapeTool::applyExtensionParameters()
+std::optional<std::string> DrawShapeTool::groupNameForCreatedBrushes() const
 {
-  auto& map = m_document.map();
-  if (const auto& selectionBounds = map.selectionBounds())
-  {
-    m_extensionManager.createBrushes(*selectionBounds) | kdl::transform([](auto brushes) {
-      return brushes | std::views::transform([](auto brush) {
-               return std::make_unique<mdl::BrushNode>(std::move(brush));
-             })
-             | kdl::ranges::to<std::vector>();
-    }) | kdl::transform([&](auto brushNodes) {
-      auto transaction = mdl::Transaction{map, "Update Brushes"};
+  return pref(Preferences::GroupBrushesCreatedByTools)
+           ? std::optional{m_extensionManager.currentExtension().name()}
+           : std::nullopt;
+}
 
-      removeSelectedNodes(map);
-      const auto addedNodes = addNodes(
-        map,
-        {
-          {&parentForNodes(map), brushNodes | std::views::transform([](auto& node) {
-                                   return static_cast<mdl::Node*>(node.release());
-                                 }) | kdl::ranges::to<std::vector>()},
-        });
-      selectNodes(map, addedNodes);
-
-      transaction.commit();
-    }) | kdl::transform_error([&](auto e) {
-      m_document.logger().error() << "Could not update brushes: " << e;
-    });
-  }
+void DrawShapeTool::doBrushesWereCreated()
+{
+  m_extensionManager.brushesWereCreated();
 }
 
 } // namespace tb::ui

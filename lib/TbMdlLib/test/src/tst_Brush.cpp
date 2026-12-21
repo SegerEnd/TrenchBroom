@@ -32,6 +32,7 @@
 #include "mdl/TestUtils.h"
 
 #include "kd/ranges/concat_view.h"
+#include "kd/ranges/contains.h"
 #include "kd/ranges/to.h"
 #include "kd/result.h"
 #include "kd/result_fold.h"
@@ -236,10 +237,8 @@ void assertCannotSnapTo(
   REQUIRE(nodes);
   CHECK(nodes.value().size() == 1u);
 
-  auto brush = static_cast<BrushNode*>(nodes.value().front())->brush();
+  auto brush = static_cast<BrushNode*>(nodes.value().front().get())->brush();
   CHECK(!brush.canSnapVertices(worldBounds, gridSize));
-
-  kdl::col_delete_all(nodes.value());
 }
 
 void assertCannotSnap(const std::string& data, kdl::task_manager& taskManager)
@@ -259,7 +258,7 @@ void assertSnapTo(
   REQUIRE(nodes);
   REQUIRE(nodes.value().size() == 1u);
 
-  auto brush = static_cast<BrushNode*>(nodes.value().front())->brush();
+  auto brush = static_cast<BrushNode*>(nodes.value().front().get())->brush();
   CHECK(brush.canSnapVertices(worldBounds, gridSize));
 
   CHECK(brush.snapVertices(worldBounds, gridSize));
@@ -273,8 +272,6 @@ void assertSnapTo(
       CHECK(vm::is_integral(pos, 0.001));
     }
   }
-
-  kdl::col_delete_all(nodes.value());
 }
 
 void assertSnapToInteger(const std::string& data, kdl::task_manager& taskManager)
@@ -358,7 +355,7 @@ TEST_CASE("Brush")
 
     auto& topFace = brush.face(*topFaceIndex);
 
-    topFace.setUvAttributes({.offset = {64.0f, -48.0f}});
+    REQUIRE(topFace.setUvAttributes({.offset = {64.0f, -48.0f}}).is_success());
 
     auto newBrush = brush;
     newBrush.cloneFaceAttributesFrom(brush);
@@ -467,6 +464,50 @@ TEST_CASE("Brush")
       CHECK(canMoveBoundary(brush1, worldBounds, *rightFaceIndex, vm::vec3d{16, 0, 0}));
       CHECK(
         !canMoveBoundary(brush1, worldBounds, *rightFaceIndex, vm::vec3d{8000, 0, 0}));
+    }
+
+    // https://github.com/TrenchBroom/TrenchBroom/issues/2315
+    SECTION("Does not corrupt a 45-degree face")
+    {
+      const auto data = R"(
+// entity 0
+{
+"classname" "worldspawn"
+// brush 0
+{
+( 64 64 16 ) ( 64 64 17 ) ( 64 65 16 ) __TB_empty [ 0 1 0 0 ] [ 0 0 -1 0 ] 0 1 1
+( -64 -64 -16 ) ( -64 -64 -15 ) ( -63 -64 -16 ) __TB_empty [ 1 0 0 0 ] [ 0 0 -1 0 ] 0 1 1
+( 64 64 16 ) ( 64 65 16 ) ( 65 64 16 ) __TB_empty [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
+( -64 -64 -16 ) ( -63 -64 -16 ) ( -64 -63 -16 ) __TB_empty [ -1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1
+( 32 -64 16 ) ( 48 -48 16 ) ( 48 -48 144 ) __TB_empty [ -0.707107 -0.707107 0 0 ] [ 0 0 -1 0 ] 0 1 1
+}
+}
+)";
+
+      const auto worldBounds = vm::bbox3d{4096.0};
+
+      auto taskManager = kdl::task_manager{};
+      auto status = TestParserStatus{};
+
+      auto nodes =
+        NodeReader::read(data, MapFormat::Valve, worldBounds, {}, status, taskManager);
+      REQUIRE(nodes);
+
+      auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().at(0)->children()[0]);
+      CHECK(brushNode != nullptr);
+
+      auto brush = brushNode->brush();
+
+      // find the face
+      const auto angledFaceIndex =
+        brush.findFace(vm::vec3d{-0.70710678118654746, 0.70710678118654746, 0});
+      REQUIRE(angledFaceIndex);
+
+      CHECK(brush.moveBoundary(
+        worldBounds,
+        *angledFaceIndex,
+        vm::vec3d{-7.9999999999999973, 7.9999999999999973, 0},
+        true));
     }
   }
 
@@ -1591,6 +1632,60 @@ TEST_CASE("Brush")
                                                        // quad, without moving through it
     }
 
+    SECTION("Faces that don't contain a moved vertex keep their UVs with UV lock")
+    {
+      const auto format = GENERATE(MapFormat::Valve, MapFormat::Standard);
+
+      // These faces don't contain the vertex at (32, 32, 32)
+      const auto normal =
+        GENERATE(vm::vec3d{-1, 0, 0}, vm::vec3d{0, -1, 0}, vm::vec3d{0, 0, -1});
+
+      CAPTURE(format, normal);
+
+      const auto worldBounds = vm::bbox3d{4096.0};
+
+      auto textureResource = gl::createTextureResource(gl::Texture{64, 64});
+      auto testMaterial = gl::Material{"testMaterial", std::move(textureResource)};
+
+      auto builder = BrushBuilder{format, worldBounds};
+      auto brush = builder.createCube(64.0, "") | kdl::value();
+      for (auto& face : brush.faces())
+      {
+        face.setMaterial(&testMaterial);
+        REQUIRE(face.setUvAttributes(UvAttributes{
+          .offset = vm::vec2f{8, 4},
+          .scale = vm::vec2f{0.5f, 2.0f},
+          .rotation = 30.0f,
+        }));
+      }
+
+      const auto oldFaceIndex = brush.findFace(normal);
+      REQUIRE(oldFaceIndex);
+
+      const auto& oldFace = brush.face(*oldFaceIndex);
+      const auto vertexPositions = oldFace.vertexPositions();
+      const auto oldUvAttributes = oldFace.uvAttributes();
+      const auto oldUvCoords =
+        vertexPositions
+        | std::views::transform([&](const auto& x) { return oldFace.uvCoords(x); })
+        | kdl::ranges::to<std::vector>();
+
+      REQUIRE(brush.transformVertices(
+        worldBounds, {{32, 32, 32}}, vm::translation_matrix(vm::vec3d{0, 0, 16}), true));
+
+      const auto newFaceIndex = brush.findFace(normal);
+      REQUIRE(newFaceIndex);
+
+      const auto& newFace = brush.face(*newFaceIndex);
+      const auto newUvCoords =
+        vertexPositions
+        | std::views::transform([&](const auto& x) { return newFace.uvCoords(x); })
+        | kdl::ranges::to<std::vector>();
+
+      CHECK(newFace.uvAttributes() == oldUvAttributes);
+      CHECK(newUvCoords == oldUvCoords);
+    }
+
     SECTION("Rotate vertices")
     {
       const auto angle = GENERATE(35.0, 45.0, 72.0, 90.0, 180.0, 270.0);
@@ -1630,6 +1725,57 @@ TEST_CASE("Brush")
           vm::approx(transform * p3),
           vm::approx(transform * p4),
         });
+    }
+
+    SECTION("Faces that don't contain a moved vertex keep their points")
+    {
+      // These faces don't contain the vertex at (32, 32, 32)
+      const auto normal =
+        GENERATE(vm::vec3d{-1, 0, 0}, vm::vec3d{0, -1, 0}, vm::vec3d{0, 0, -1});
+
+      CAPTURE(normal);
+
+      const auto worldBounds = vm::bbox3d{4096.0};
+
+      auto builder = BrushBuilder{MapFormat::Standard, worldBounds};
+      auto brush = builder.createCube(64.0, "material") | kdl::value();
+
+      const auto oldFaceIndex = brush.findFace(normal);
+      REQUIRE(oldFaceIndex);
+      const auto oldPoints = brush.faces()[*oldFaceIndex].points();
+
+      REQUIRE(brush.transformVertices(
+        worldBounds, {{32, 32, 32}}, vm::translation_matrix(vm::vec3d{0, 0, 16})));
+
+      const auto newFaceIndex = brush.findFace(normal);
+      REQUIRE(newFaceIndex);
+      CHECK(brush.faces()[*newFaceIndex].points() == oldPoints);
+    }
+
+    SECTION("Faces whose plane doesn't change keep their points")
+    {
+      // The vertex at (32, 32, 32) moves within the planes of these faces
+      const auto normal = GENERATE(vm::vec3d{0, 1, 0}, vm::vec3d{0, 0, 1});
+
+      CAPTURE(normal);
+
+      const auto worldBounds = vm::bbox3d{4096.0};
+
+      auto builder = BrushBuilder{MapFormat::Standard, worldBounds};
+      auto brush = builder.createCube(64.0, "material") | kdl::value();
+
+      const auto oldFaceIndex = brush.findFace(normal);
+      REQUIRE(oldFaceIndex);
+      const auto oldPoints = brush.faces()[*oldFaceIndex].points();
+
+      REQUIRE(brush.transformVertices(
+        worldBounds, {{32, 32, 32}}, vm::translation_matrix(vm::vec3d{-16, 0, 0})));
+
+      const auto newFaceIndex = brush.findFace(normal);
+      REQUIRE(newFaceIndex);
+      REQUIRE(kdl::ranges::contains(
+        brush.faces()[*newFaceIndex].vertexPositions(), vm::vec3d{16, 32, 32}));
+      CHECK(brush.faces()[*newFaceIndex].points() == oldPoints);
     }
   }
 
@@ -2436,6 +2582,51 @@ TEST_CASE("Brush")
         == minuendMaterial);
     }
 
+    SECTION("Fragment faces keep the points of the faces whose planes they lie on")
+    {
+      const auto worldBounds = vm::bbox3d{4096.0};
+
+      auto builder = BrushBuilder{MapFormat::Standard, worldBounds};
+      const auto minuend =
+        builder.createCuboid(vm::bbox3d{{-32, -16, -32}, {32, 16, 32}}, "minuend")
+        | kdl::value();
+      const auto subtrahend =
+        builder.createCuboid(vm::bbox3d{{-16, -32, -64}, {16, 32, 0}}, "subtrahend")
+        | kdl::value();
+
+      const auto fragments =
+        minuend.subtract(MapFormat::Standard, worldBounds, "default", subtrahend)
+        | kdl::fold | kdl::value();
+      REQUIRE(fragments.size() == 3u);
+
+      for (const auto& fragment : fragments)
+      {
+        for (const auto& face : fragment.faces())
+        {
+          CAPTURE(face.boundary());
+
+          if (const auto minuendFaceIndex = minuend.findFace(face.boundary()))
+          {
+            CHECK(face.points() == minuend.face(*minuendFaceIndex).points());
+          }
+          else if (const auto subtrahendFaceIndex = subtrahend.findFace(face.boundary()))
+          {
+            CHECK(face.points() == subtrahend.face(*subtrahendFaceIndex).points());
+          }
+          else if (
+            const auto invertedFaceIndex = subtrahend.findFace(face.boundary().flip()))
+          {
+            const auto& points = subtrahend.face(*invertedFaceIndex).points();
+            CHECK(face.points() == BrushFace::Points{points[0], points[2], points[1]});
+          }
+          else
+          {
+            FAIL("Fragment face doesn't lie on a plane of the minuend or subtrahend");
+          }
+        }
+      }
+    }
+
     SECTION("Subtract disjoint brushes")
     {
       const auto worldBounds = vm::bbox3d{4096.0};
@@ -2788,7 +2979,7 @@ TEST_CASE("Brush")
       REQUIRE(nodes);
       CHECK(nodes.value().size() == 1u);
 
-      auto brush = static_cast<BrushNode*>(nodes.value().front())->brush();
+      auto brush = static_cast<BrushNode*>(nodes.value().front().get())->brush();
       const auto p = vm::vec3d{192, 128, 352};
 
       const auto oldVertexPositions = std::vector{p};
@@ -2799,8 +2990,6 @@ TEST_CASE("Brush")
 
       CHECK(newVertexPositions.size() == 1u);
       CHECK(newVertexPositions.front() == vm::approx(transform * p));
-
-      kdl::col_delete_all(nodes.value());
     }
 
     SECTION("moveVerticesFail_2158")
@@ -2853,7 +3042,7 @@ TEST_CASE("Brush")
       REQUIRE(nodes);
       CHECK(nodes.value().size() == 1u);
 
-      auto brush = static_cast<BrushNode*>(nodes.value().front())->brush();
+      auto brush = static_cast<BrushNode*>(nodes.value().front().get())->brush();
 
       const auto vertexPositions = std::vector{
         brush.findClosestVertexPosition(
@@ -2868,8 +3057,6 @@ TEST_CASE("Brush")
       const auto transform = vm::translation_matrix(vm::vec3d{16, 0, 0});
       CHECK(brush.canTransformVertices(worldBounds, vertexPositions, transform));
       CHECK_NOTHROW(brush.transformVertices(worldBounds, vertexPositions, transform));
-
-      kdl::col_delete_all(nodes.value());
     }
 
     SECTION("removeVertexWithCorrectMaterials_2082")
@@ -2898,7 +3085,7 @@ TEST_CASE("Brush")
       REQUIRE(nodes);
       CHECK(nodes.value().size() == 1u);
 
-      auto brush = static_cast<BrushNode*>(nodes.value().front())->brush();
+      auto brush = static_cast<BrushNode*>(nodes.value().front().get())->brush();
 
       const auto p1 = vm::vec3d{32, 32, 0};
       const auto p2 = vm::vec3d{-16, 32, 0};
@@ -2955,8 +3142,6 @@ TEST_CASE("Brush")
       // failure, becomes *slime0:
       assertMaterial("*slime1", brush, std::vector{p8, p9, p11});
       assertMaterial("*teleport", brush, std::vector{p9, p10, p11});
-
-      kdl::col_delete_all(nodes.value());
     }
 
     SECTION("snapIssue1198")
@@ -3253,7 +3438,7 @@ TEST_CASE("Brush")
       REQUIRE(nodes);
       REQUIRE(nodes.value().size() == 1u);
 
-      auto brush = static_cast<BrushNode*>(nodes.value().front())->brush();
+      auto brush = static_cast<BrushNode*>(nodes.value().front().get())->brush();
 
       const auto vertex1 =
         brush.findClosestVertexPosition(vm::vec3d{-5774.7302805949275, 488, 1108});
@@ -3264,8 +3449,6 @@ TEST_CASE("Brush")
       const auto transform = vm::translation_matrix(vm::vec3d{0, -4, 0});
       CHECK(brush.canTransformEdges(worldBounds, {segment}, transform));
       CHECK_NOTHROW(brush.transformEdges(worldBounds, {segment}, transform));
-
-      kdl::col_delete_all(nodes.value());
     }
 
     SECTION("moveFaceFailure_1499")
@@ -3321,9 +3504,9 @@ TEST_CASE("Brush")
       REQUIRE(!nodes.value().empty());
 
       auto points = std::vector<vm::vec3d>{};
-      for (const auto* node : nodes.value())
+      for (const auto& node : nodes.value())
       {
-        if (const auto* brushNode = dynamic_cast<const BrushNode*>(node))
+        if (const auto* brushNode = dynamic_cast<const BrushNode*>(node.get()))
         {
           for (const auto* vertex : brushNode->brush().vertices())
           {
@@ -3368,8 +3551,6 @@ TEST_CASE("Brush")
       {
         CHECK(polyhedron.hasVertex(position, 01));
       }
-
-      kdl::col_delete_all(nodes.value());
     }
 
     SECTION("convexMergeIncorrectResult_2789")
@@ -3388,9 +3569,9 @@ TEST_CASE("Brush")
       REQUIRE(nodes.value().size() == 28);
 
       auto points = std::vector<vm::vec3d>{};
-      for (const auto* node : nodes.value())
+      for (const auto& node : nodes.value())
       {
-        const auto* brushNode = dynamic_cast<const BrushNode*>(node);
+        const auto* brushNode = dynamic_cast<const BrushNode*>(node.get());
         REQUIRE(brushNode != nullptr);
         for (const auto* vertex : brushNode->brush().vertices())
         {
@@ -3422,8 +3603,6 @@ TEST_CASE("Brush")
         {960, 384, 520},          {960, 384, 803},          {1024, -128, 512},
         {1024, -128, 795},        {1024, 128, 512},         {1024, 128, 795}};
       CHECK(polyhedron.hasAllVertices(expectedPositions, 01));
-
-      kdl::col_delete_all(nodes.value());
     }
 
     SECTION("subtractTruncatedCones")
@@ -3498,17 +3677,14 @@ TEST_CASE("Brush")
       REQUIRE(subtrahendNodes);
 
       const auto& minuend =
-        static_cast<BrushNode*>(minuendNodes.value().front())->brush();
+        static_cast<BrushNode*>(minuendNodes.value().front().get())->brush();
       const auto& subtrahend =
-        static_cast<BrushNode*>(subtrahendNodes.value().front())->brush();
+        static_cast<BrushNode*>(subtrahendNodes.value().front().get())->brush();
 
       const auto result =
         minuend.subtract(MapFormat::Valve, worldBounds, "some_material", subtrahend)
         | kdl::fold;
       CHECK(!result.is_error());
-
-      kdl::col_delete_all(minuendNodes.value());
-      kdl::col_delete_all(subtrahendNodes.value());
     }
 
     SECTION("subtractDome")
@@ -3537,15 +3713,12 @@ TEST_CASE("Brush")
       REQUIRE(subtrahendNodes);
 
       const auto& minuend =
-        static_cast<BrushNode*>(minuendNodes.value().front())->brush();
+        static_cast<BrushNode*>(minuendNodes.value().front().get())->brush();
       const auto& subtrahend =
-        static_cast<BrushNode*>(subtrahendNodes.value().front())->brush();
+        static_cast<BrushNode*>(subtrahendNodes.value().front().get())->brush();
 
       const auto result =
         minuend.subtract(MapFormat::Standard, worldBounds, "some_material", subtrahend);
-
-      kdl::col_delete_all(minuendNodes.value());
-      kdl::col_delete_all(subtrahendNodes.value());
     }
 
     SECTION("subtractPipeFromCubeWithMissingFragments")
@@ -3587,17 +3760,14 @@ TEST_CASE("Brush")
       REQUIRE(subtrahendNodes);
 
       const auto& minuend =
-        static_cast<BrushNode*>(minuendNodes.value().front())->brush();
+        static_cast<BrushNode*>(minuendNodes.value().front().get())->brush();
       const auto& subtrahend =
-        static_cast<BrushNode*>(subtrahendNodes.value().front())->brush();
+        static_cast<BrushNode*>(subtrahendNodes.value().front().get())->brush();
 
       const auto fragments =
         minuend.subtract(MapFormat::Standard, worldBounds, "some_material", subtrahend)
         | kdl::fold | kdl::value();
       CHECK(fragments.size() == 8u);
-
-      kdl::col_delete_all(minuendNodes.value());
-      kdl::col_delete_all(subtrahendNodes.value());
     }
 
     SECTION("healEdgesCrash")
@@ -3622,7 +3792,7 @@ TEST_CASE("Brush")
         brushString, MapFormat::Valve, worldBounds, {}, status, taskManager);
       REQUIRE(nodes);
 
-      const auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().front());
+      const auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().front().get());
       REQUIRE(brushNode != nullptr);
       const auto brush = brushNode->brush();
 
@@ -3647,8 +3817,6 @@ TEST_CASE("Brush")
       {
         CHECK(brush.hasVertex(position, 0.01));
       }
-
-      kdl::col_delete_all(nodes.value());
     }
 
     SECTION("healEdgesCrash2")
@@ -3681,7 +3849,7 @@ TEST_CASE("Brush")
         brushString, MapFormat::Standard, worldBounds, {}, status, taskManager);
       REQUIRE(nodes);
 
-      const auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().front());
+      const auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().front().get());
       REQUIRE(brushNode != nullptr);
       const auto brush = brushNode->brush();
 
@@ -3702,8 +3870,6 @@ TEST_CASE("Brush")
       {
         CHECK(brush.hasVertex(position, 01));
       }
-
-      kdl::col_delete_all(nodes.value());
     }
 
     SECTION("healEdgesCrash3")
@@ -3822,7 +3988,7 @@ TEST_CASE("Brush")
         brushString, MapFormat::Standard, worldBounds, {}, status, taskManager);
       REQUIRE(nodes);
 
-      const auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().front());
+      const auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().front().get());
       REQUIRE(brushNode != nullptr);
       const auto brush = brushNode->brush();
 
@@ -3841,8 +4007,6 @@ TEST_CASE("Brush")
       {
         CHECK(brush.hasVertex(position, 01));
       }
-
-      kdl::col_delete_all(nodes.value());
     }
 
     SECTION("healEdgesCrash4")
@@ -3869,7 +4033,8 @@ TEST_CASE("Brush")
       CHECK(
         NodeReader::read(
           brushString, MapFormat::Valve, largeWorldBounds, {}, status, taskManager)
-        == Result<std::vector<Node*>>{std::vector<Node*>{}});
+        == Result<std::vector<std::unique_ptr<Node>>>{
+          std::vector<std::unique_ptr<Node>>{}});
       CHECK(
         status.messages(LogLevel::Error)
         == std::vector<std::string>{"At line 1, column 1: Brush is incomplete"});
@@ -3898,7 +4063,7 @@ TEST_CASE("Brush")
       REQUIRE(nodes);
       REQUIRE(nodes.value().size() == 1u);
 
-      const auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().front());
+      const auto* brushNode = dynamic_cast<BrushNode*>(nodes.value().front().get());
       REQUIRE(brushNode != nullptr);
       const auto& brush = brushNode->brush();
 
@@ -3947,6 +4112,80 @@ TEST_CASE("Brush")
         brushString, MapFormat::Quake2, worldBounds, {}, status, taskManager);
       REQUIRE(nodes);
       CHECK(nodes.value().size() == 1u);
+    }
+
+    SECTION("addVertexCrash_5607")
+    {
+      // see https://github.com/TrenchBroom/TrenchBroom/issues/5607
+      const auto path = getFixtureRoot() / "test/mdl/Brush/vertex-edit-crash.map";
+      const auto data = fs::readTextFile(path);
+      REQUIRE(!data.empty());
+
+      auto status = TestParserStatus{};
+      const auto nodes =
+        NodeReader::read(data, MapFormat::Valve, worldBounds, {}, status, taskManager);
+      REQUIRE(nodes);
+      REQUIRE(nodes.value().size() == 1u);
+
+      auto brush = static_cast<BrushNode*>(nodes.value().front().get())->brush();
+
+      const auto position = GENERATE(
+        // The convex hull of the brush vertices and the new vertex contains the new
+        // vertex, but the brush rebuilt from the hull's faces does not.
+        vm::vec3d{128, 242, 133},
+        // Rebuilding the brush clips it with a plane along a seam that visits an edge
+        // twice.
+        vm::vec3d{-206, -50, 337},
+        // Rebuilding the brush clips it with a plane along a seam that encloses a
+        // single face.
+        vm::vec3d{-275, -580, -37},
+        // Rebuilding the brush clips it with a plane that leaves a triangle sharing two
+        // edges with the new face.
+        vm::vec3d{121, -279, 243},
+        // Healing a short edge of the rebuilt brush removes the edge's first vertex.
+        vm::vec3d{-85, 658, -1077});
+
+      REQUIRE(brush.canAddVertex(worldBounds, position));
+      CHECK(!brush.addVertex(worldBounds, position));
+    }
+  }
+}
+
+
+TEST_CASE("Brush free functions")
+{
+  SECTION("findPointsOnPlane")
+  {
+    const auto worldBounds = vm::bbox3d{4096.0};
+
+    auto builder = BrushBuilder{MapFormat::Standard, worldBounds};
+    const auto lower = builder.createCube(128.0, "") | kdl::value();
+    const auto upper =
+      builder.createCuboid(vm::bbox3d{{-64, -64, 64}, {64, 64, 192}}, "") | kdl::value();
+
+    const auto& lowerTop = lower.face(*lower.findFace(vm::vec3d{0, 0, 1}));
+    const auto& upperBottom = upper.face(*upper.findFace(vm::vec3d{0, 0, -1}));
+    REQUIRE(lowerTop.boundary() == upperBottom.boundary().flip());
+
+    SECTION("returns the points of a face on the plane")
+    {
+      CHECK(
+        findPointsOnPlane(lowerTop.boundary(), {&upper, &lower}) == lowerTop.points());
+    }
+
+    SECTION("returns the reversed points of a face on the flipped plane")
+    {
+      const auto& points = upperBottom.points();
+      CHECK(
+        findPointsOnPlane(lowerTop.boundary(), {&upper})
+        == BrushFace::Points{points[0], points[2], points[1]});
+    }
+
+    SECTION("returns nullopt if no face is on the plane or the flipped plane")
+    {
+      CHECK(
+        findPointsOnPlane(vm::plane3d{32.0, vm::vec3d{0, 0, 1}}, {&lower, &upper})
+        == std::nullopt);
     }
   }
 }

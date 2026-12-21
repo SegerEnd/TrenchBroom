@@ -49,7 +49,6 @@ class Logger;
 
 namespace gl
 {
-class MaterialManager;
 class ResourceManager;
 
 struct ProcessContext;
@@ -63,13 +62,11 @@ enum class PasteType;
 enum class TransactionScope;
 enum class WrapStyle;
 
+class AssetManager;
 class Command;
 class CommandProcessor;
 class EditorContext;
-class EntityDefinitionManager;
 class EntityLinkManager;
-class EntityModelManager;
-class GameFileSystem;
 class Grid;
 class GroupNode;
 class Issue;
@@ -100,15 +97,12 @@ private:
   const EnvironmentConfig& m_environmentConfig;
   const GameInfo& m_gameInfo;
   std::filesystem::path m_gamePath;
-  std::unique_ptr<GameFileSystem> m_gameFileSystem;
 
   kdl::task_manager& m_taskManager;
   gl::ResourceManager& m_resourceManager;
   Logger& m_logger;
 
-  std::unique_ptr<EntityDefinitionManager> m_entityDefinitionManager;
-  std::unique_ptr<EntityModelManager> m_entityModelManager;
-  std::unique_ptr<gl::MaterialManager> m_materialManager;
+  std::unique_ptr<AssetManager> m_assetManager;
   std::unique_ptr<TagManager> m_tagManager;
 
   std::unique_ptr<EditorContext> m_editorContext;
@@ -167,16 +161,10 @@ public: // notification
   Notifier<> groupWasOpenedNotifier;
   Notifier<> groupWasClosedNotifier;
 
-  Notifier<> materialCollectionsWillChangeNotifier;
-  Notifier<> materialCollectionsDidChangeNotifier;
+  Notifier<> assetsWillChangeNotifier;
+  Notifier<> assetsDidChangeNotifier;
 
   Notifier<> materialUsageCountsDidChangeNotifier;
-
-  Notifier<> entityDefinitionsWillChangeNotifier;
-  Notifier<> entityDefinitionsDidChangeNotifier;
-
-  Notifier<> modsWillChangeNotifier;
-  Notifier<> modsDidChangeNotifier;
 
   Notifier<VisualEffect> triggerVisualEffectNotifier;
 
@@ -235,16 +223,8 @@ public: // misc
   gl::ResourceManager& resourceManager();
   const gl::ResourceManager& resourceManager() const;
 
-  EntityDefinitionManager& entityDefinitionManager();
-  const EntityDefinitionManager& entityDefinitionManager() const;
-
-  EntityModelManager& entityModelManager();
-  const EntityModelManager& entityModelManager() const;
-
-  gl::MaterialManager& materialManager();
-  const gl::MaterialManager& materialManager() const;
-
-  const GameFileSystem& fileSystem() const;
+  AssetManager& assetManager();
+  const AssetManager& assetManager() const;
 
   TagManager& tagManager();
   const TagManager& tagManager() const;
@@ -321,11 +301,6 @@ public: // selection management
 
 public: // tag management
   void registerSmartTags();
-  const std::vector<SmartTag>& smartTags() const;
-  bool isRegisteredSmartTag(const std::string& name) const;
-  const SmartTag& smartTag(const std::string& name) const;
-  bool isRegisteredSmartTag(size_t index) const;
-  const SmartTag& smartTag(size_t index) const;
 
 private:
   void initializeAllNodeTags();
@@ -347,14 +322,7 @@ public:
 
 private: // Asset management
   void loadAssets();
-  void clearAssets();
-
-  void loadEntityDefinitions();
-  void clearEntityDefinitions();
-
-  void reloadMaterials();
-  void loadMaterials();
-  void clearMaterials();
+  void unsetAssets();
 
   void setMaterials();
   void setMaterials(const std::vector<Node*>& nodes);
@@ -367,28 +335,10 @@ private: // Asset management
   void unsetEntityDefinitions();
   void unsetEntityDefinitions(const std::vector<Node*>& nodes);
 
-  void clearEntityModels();
-
   void setEntityModels();
   void setEntityModels(const std::vector<Node*>& nodes);
   void unsetEntityModels();
   void unsetEntityModels(const std::vector<Node*>& nodes);
-
-  void updateGameSearchPaths();
-
-private:
-  void updateGameFileSystem();
-
-private: // index management
-  void initializeNodeIndex();
-  void addToNodeIndex(const std::vector<Node*>& nodes, bool recurse);
-  void removeFromNodeIndex(const std::vector<Node*>& nodes, bool recurse);
-
-private: // entity link management
-  void initializeEntityLinks();
-  void clearEntityLinks();
-  void addEntityLinks(const std::vector<Node*>& nodes, bool recurse);
-  void removeEntityLinks(const std::vector<Node*>& nodes, bool recurse);
 
 public: // command processing
   bool canUndoCommand() const;
@@ -430,12 +380,8 @@ private: // observers
   void resourcesWereProcessed(const std::vector<gl::ResourceId>&);
   void selectionWillChange();
   void selectionDidChange(const SelectionChange& selectionChange);
-  void materialCollectionsWillChange();
-  void materialCollectionsDidChange();
-  void entityDefinitionsWillChange();
-  void entityDefinitionsDidChange();
-  void modsWillChange();
-  void modsDidChange();
+  void assetsWillChange();
+  void assetsDidChange();
 };
 
 } // namespace mdl

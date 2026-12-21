@@ -36,8 +36,7 @@ namespace tb::mdl
 namespace
 {
 
-auto notifySpecialWorldProperties(
-  const std::vector<std::pair<Node*, NodeContents>>& nodesToSwap)
+bool notifyAssetsChange(const std::vector<std::pair<Node*, NodeContents>>& nodesToSwap)
 {
   for (const auto& [node, contents] : nodesToSwap)
   {
@@ -62,36 +61,25 @@ auto notifySpecialWorldProperties(
       const auto newMods = enabledMods(newEntity);
       const bool notifyModsChange = oldMods != newMods;
 
-      return std::tuple{
-        notifyWadsChange, notifyEntityDefinitionsChange, notifyModsChange};
+      return notifyWadsChange || notifyEntityDefinitionsChange || notifyModsChange;
     }
   }
 
-  return std::tuple{false, false, false};
+  return false;
 }
 
 void doSwapNodeContents(
   std::vector<std::pair<Node*, NodeContents>>& nodesToSwap, Map& map)
 {
-  const auto nodes = nodesToSwap
-                     | std::views::transform([](const auto& pair) { return pair.first; })
-                     | kdl::ranges::to<std::vector>();
+  const auto nodes = nodesToSwap | std::views::keys | kdl::ranges::to<std::vector>();
 
   auto notifyNodes =
     NotifyBeforeAndAfter{map.nodesWillChangeNotifier, map.nodesDidChangeNotifier, nodes};
 
-  const auto [notifyWadsChange, notifyEntityDefinitionsChange, notifyModsChange] =
-    notifySpecialWorldProperties(nodesToSwap);
-  auto notifyWads = NotifyBeforeAndAfter{
-    notifyWadsChange,
-    map.materialCollectionsWillChangeNotifier,
-    map.materialCollectionsDidChangeNotifier};
-  auto notifyEntityDefinitions = NotifyBeforeAndAfter{
-    notifyEntityDefinitionsChange,
-    map.entityDefinitionsWillChangeNotifier,
-    map.entityDefinitionsDidChangeNotifier};
-  auto notifyMods = NotifyBeforeAndAfter{
-    notifyModsChange, map.modsWillChangeNotifier, map.modsDidChangeNotifier};
+  auto notifyAssets = NotifyBeforeAndAfter{
+    notifyAssetsChange(nodesToSwap),
+    map.assetsWillChangeNotifier,
+    map.assetsDidChangeNotifier};
 
   for (auto& pair : nodesToSwap)
   {
@@ -148,12 +136,8 @@ bool SwapNodeContentsCommand::doCollateWith(UndoableCommand& command)
 {
   if (auto* other = dynamic_cast<SwapNodeContentsCommand*>(&command))
   {
-    auto myNodes = m_nodes
-                   | std::views::transform([](const auto& pair) { return pair.first; })
-                   | kdl::ranges::to<std::vector>();
-    auto theirNodes = other->m_nodes
-                      | std::views::transform([](const auto& pair) { return pair.first; })
-                      | kdl::ranges::to<std::vector>();
+    auto myNodes = m_nodes | std::views::keys | kdl::ranges::to<std::vector>();
+    auto theirNodes = other->m_nodes | std::views::keys | kdl::ranges::to<std::vector>();
 
     std::ranges::sort(myNodes);
     std::ranges::sort(theirNodes);

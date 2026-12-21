@@ -17,6 +17,8 @@
  along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "PreferenceOverride.h"
+#include "base/PreferenceManager.h"
 #include "mdl/Brush.h"
 #include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
@@ -28,6 +30,7 @@
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/TestFactory.h"
+#include "prefs/Preferences.h"
 #include "ui/HandleDragTracker.h"
 #include "ui/InputState.h"
 #include "ui/MapDocument.h"
@@ -35,10 +38,15 @@
 #include "ui/MoveHandleDragTracker.h"
 #include "ui/SweepTool.h"
 
+#include "kd/ranges/to.h"
+
 #include "vm/approx.h"
 #include "vm/bbox.h"
 #include "vm/constants.h"
 #include "vm/quat.h"
+
+#include <algorithm>
+#include <memory>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -58,12 +66,11 @@ TEST_CASE("SweepTool")
 
   SECTION("applies")
   {
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
     CHECK(!tool.applies());
 
-    selectBrushFaces(map, {{brushNode, 0}});
+    selectBrushFaces(map, {{*brushNode, 0}});
     CHECK(tool.applies());
   }
 
@@ -79,11 +86,10 @@ TEST_CASE("SweepTool")
 
   SECTION("with a selected face")
   {
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{&parentForNodes(map), {brushNode}}});
+    auto* brushNode = addNode(map, parentForNodes(map), createBrushNode(map));
 
     const auto faceIndex = *brushNode->brush().findFace(vm::vec3d{1, 0, 0});
-    selectBrushFaces(map, {{brushNode, faceIndex}});
+    selectBrushFaces(map, {{*brushNode, faceIndex}});
 
     REQUIRE(tool.activate());
     tool.setParameters(parameters);
@@ -247,8 +253,8 @@ TEST_CASE("SweepTool")
         tool.setDestinationCenter(vm::vec3d{80, 0, 0});
         tool.commitSweep();
 
-        CHECK(parent->childCount() == childCountBefore + 2);
-        CHECK(map.selection().nodes.size() == 2);
+        CHECK(parent->childCount() == childCountBefore + 1);
+        CHECK(map.selection().nodes.size() == 1);
         CHECK(!map.selection().hasBrushFaces());
 
         REQUIRE(map.undoCommandName());
@@ -256,6 +262,51 @@ TEST_CASE("SweepTool")
 
         map.undoCommand();
         CHECK(parent->childCount() == childCountBefore);
+      }
+
+      SECTION("groups the generated brushes")
+      {
+        REQUIRE(pref(Preferences::GroupBrushesCreatedByTools));
+
+        tool.setDestinationCenter(vm::vec3d{80, 0, 0});
+        tool.commitSweep();
+
+        REQUIRE(map.selection().nodes.size() == 1);
+        REQUIRE(map.selection().groups.size() == 1);
+
+        const auto* groupNode = map.selection().groups.front();
+        CHECK(groupNode->group().name() == "Sweep");
+        CHECK(groupNode->parent() == parent);
+        CHECK(groupNode->childCount() == 2);
+      }
+
+      SECTION(
+        "does not group the generated brushes when GroupBrushesCreatedByTools is "
+        "disabled")
+      {
+        const auto groupingDisabled =
+          PreferenceOverride{Preferences::GroupBrushesCreatedByTools, false};
+
+        tool.setDestinationCenter(vm::vec3d{80, 0, 0});
+        tool.commitSweep();
+
+        CHECK(parent->childCount() == childCountBefore + 2);
+        CHECK(map.selection().nodes.size() == 2);
+        CHECK(map.selection().brushes.size() == 2);
+      }
+
+      SECTION("does not group a single generated brush")
+      {
+        auto singleSegmentParameters = parameters;
+        singleSegmentParameters.segments = 1;
+        tool.setParameters(singleSegmentParameters);
+        tool.setDestinationCenter(vm::vec3d{80, 0, 0});
+
+        tool.commitSweep();
+
+        CHECK(parent->childCount() == childCountBefore + 1);
+        CHECK(map.selection().nodes.size() == 1);
+        CHECK(map.selection().brushes.size() == 1);
       }
 
       SECTION("does nothing without a preview")
@@ -279,16 +330,82 @@ TEST_CASE("SweepTool")
     }
   }
 
+  SECTION("commitSweep with a source face in a brush entity")
+  {
+    auto* entityNode =
+      addNode(map, parentForNodes(map), std::make_unique<mdl::EntityNode>(mdl::Entity{}));
+
+    auto* entityBrushNode = addNode(map, *entityNode, createBrushNode(map));
+    const auto entityFaceIndex = *entityBrushNode->brush().findFace(vm::vec3d{1, 0, 0});
+    const auto entityChildCountBefore = entityNode->childCount();
+
+    auto* defaultParent = &parentForNodes(map);
+
+    const auto isInEntity = [&](const auto* node) {
+      return node->parent() == entityNode;
+    };
+
+    SECTION("leaves the brushes added to the entity ungrouped")
+    {
+      const auto defaultChildCountBefore = defaultParent->childCount();
+
+      selectBrushFaces(map, {{*entityBrushNode, entityFaceIndex}});
+
+      REQUIRE(tool.activate());
+      tool.setParameters(parameters);
+      tool.setDestinationCenter(tool.destinationCenter() + vm::vec3d{64, 0, 0});
+      tool.commitSweep();
+
+      CHECK(entityNode->childCount() == entityChildCountBefore + 2);
+      CHECK(defaultParent->childCount() == defaultChildCountBefore);
+
+      CHECK(map.selection().nodes.size() == 2);
+      CHECK(map.selection().brushes.size() == 2);
+      CHECK(std::ranges::all_of(map.selection().brushes, isInEntity));
+    }
+
+    SECTION("groups the brushes added outside of the entity")
+    {
+      auto* brushNode = addNode(map, *defaultParent, createBrushNode(map));
+      const auto faceIndex = *brushNode->brush().findFace(vm::vec3d{1, 0, 0});
+      const auto defaultChildCountBefore = defaultParent->childCount();
+
+      selectBrushFaces(
+        map, {{*entityBrushNode, entityFaceIndex}, {*brushNode, faceIndex}});
+
+      REQUIRE(tool.activate());
+      tool.setParameters(parameters);
+      tool.setDestinationCenter(tool.destinationCenter() + vm::vec3d{64, 0, 0});
+      tool.commitSweep();
+
+      CHECK(entityNode->childCount() == entityChildCountBefore + 2);
+      CHECK(defaultParent->childCount() == defaultChildCountBefore + 1);
+
+      CHECK(map.selection().nodes.size() == 3);
+      CHECK(map.selection().brushes.size() == 2);
+      CHECK(std::ranges::all_of(map.selection().brushes, isInEntity));
+
+      REQUIRE(map.selection().groups.size() == 1);
+
+      const auto* groupNode = map.selection().groups.front();
+      CHECK(groupNode->parent() == defaultParent);
+      CHECK(groupNode->childCount() == 2);
+    }
+  }
+
   SECTION("removing the source face's parent while the tool is active")
   {
-    auto* entityNode = new mdl::EntityNode{mdl::Entity{}};
-    addNodes(map, {{&parentForNodes(map), {entityNode}}});
+    // the checks below look at the generated brushes, not at a group containing them
+    const auto groupingDisabled =
+      PreferenceOverride{Preferences::GroupBrushesCreatedByTools, false};
 
-    auto* brushNode = createBrushNode(map);
-    addNodes(map, {{entityNode, {brushNode}}});
+    auto* entityNode =
+      addNode(map, parentForNodes(map), std::make_unique<mdl::EntityNode>(mdl::Entity{}));
+
+    auto* brushNode = addNode(map, *entityNode, createBrushNode(map));
 
     const auto faceIndex = *brushNode->brush().findFace(vm::vec3d{1, 0, 0});
-    selectBrushFaces(map, {{brushNode, faceIndex}});
+    selectBrushFaces(map, {{*brushNode, faceIndex}});
 
     REQUIRE(tool.activate());
     tool.setParameters(parameters);
@@ -307,21 +424,23 @@ TEST_CASE("SweepTool")
   SECTION(
     "sweeping faces with cancelling normals falls back to a straight path in S-Bend mode")
   {
-    auto* entityNode = new mdl::EntityNode{mdl::Entity{}};
-    addNodes(map, {{&parentForNodes(map), {entityNode}}});
+    // the checks below look at the generated brushes, not at a group containing them
+    const auto groupingDisabled =
+      PreferenceOverride{Preferences::GroupBrushesCreatedByTools, false};
 
-    auto* brushNodeA = createBrushNode(map);
-    addNodes(map, {{entityNode, {brushNodeA}}});
+    auto* entityNode =
+      addNode(map, parentForNodes(map), std::make_unique<mdl::EntityNode>(mdl::Entity{}));
+
+    auto* brushNodeA = addNode(map, *entityNode, createBrushNode(map));
     const auto entityChildCountBefore = entityNode->childCount();
 
     auto* defaultParent = &parentForNodes(map);
-    auto* brushNodeB = createBrushNode(map);
-    addNodes(map, {{defaultParent, {brushNodeB}}});
+    auto* brushNodeB = addNode(map, *defaultParent, createBrushNode(map));
     const auto defaultChildCountBefore = defaultParent->childCount();
 
     const auto faceIndexA = *brushNodeA->brush().findFace(vm::vec3d{1, 0, 0});
     const auto faceIndexB = *brushNodeB->brush().findFace(vm::vec3d{-1, 0, 0});
-    selectBrushFaces(map, {{brushNodeA, faceIndexA}, {brushNodeB, faceIndexB}});
+    selectBrushFaces(map, {{*brushNodeA, faceIndexA}, {*brushNodeB, faceIndexB}});
 
     REQUIRE(tool.activate());
     tool.setParameters(SweepParameters{2, 1, SweepPathMode::SBend, SweepAlignment::Free});
@@ -330,7 +449,7 @@ TEST_CASE("SweepTool")
 
     // opposing normals cancel out, so the S-Bend tangent is zero and every station sits
     // on the straight line between the source and destination caps
-    const auto& entityChildren = entityNode->children();
+    const auto entityChildren = entityNode->children() | kdl::ranges::to<std::vector>();
     REQUIRE(entityChildren.size() == entityChildCountBefore + 2);
     CHECK(
       entityChildren[entityChildCountBefore]->logicalBounds()
@@ -339,7 +458,8 @@ TEST_CASE("SweepTool")
       entityChildren[entityChildCountBefore + 1]->logicalBounds()
       == vm::bbox3d{{48, -16, -16}, {80, 16, 16}});
 
-    const auto& defaultChildren = defaultParent->children();
+    const auto defaultChildren =
+      defaultParent->children() | kdl::ranges::to<std::vector>();
     REQUIRE(defaultChildren.size() == defaultChildCountBefore + 2);
     CHECK(
       defaultChildren[defaultChildCountBefore]->logicalBounds()

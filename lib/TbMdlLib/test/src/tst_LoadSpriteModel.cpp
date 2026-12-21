@@ -18,10 +18,13 @@
  */
 
 #include "TestEnvironment.h"
+#include "TestLogger.h"
 #include "base/Logger.h"
 #include "fs/DiskFileSystem.h"
 #include "fs/DiskIO.h"
 #include "fs/Reader.h"
+#include "gl/Material.h"
+#include "gl/Texture.h"
 #include "mdl/CatchConfig.h"
 #include "mdl/EntityModel.h"
 #include "mdl/LoadSpriteModel.h"
@@ -44,10 +47,10 @@ namespace tb::mdl
 
 TEST_CASE("loadSpriteModel")
 {
-  auto logger = NullLogger{};
+  auto logger = TestLogger{};
 
-  const auto palettePath = "test/mdl/LoadSpriteModel/palette.lmp";
-  auto diskFs = fs::DiskFileSystem{getFixtureRoot()};
+  const auto palettePath = "palette.lmp";
+  auto diskFs = fs::DiskFileSystem{getFixtureRoot() / "test/mdl/LoadSpriteModel"};
   auto paletteFile = diskFs.openFile(palettePath) | kdl::value();
   const auto palette = mdl::loadPalette(*paletteFile, palettePath) | kdl::value();
 
@@ -58,11 +61,17 @@ TEST_CASE("loadSpriteModel")
   const auto y1 = -256.0f;
   const auto y2 = 256.0f;
 
+  const auto loadFixtureWithPalette =
+    [&](const std::string& name, const std::optional<Palette>& defaultPalette) {
+      const auto sprPath =
+        getFixtureRoot() / "test/mdl/LoadSpriteModel" / (name + ".spr");
+      auto sprFile = fs::Disk::openFile(sprPath) | kdl::value();
+      auto reader = sprFile->reader().buffer();
+      return loadSpriteModel(name, reader, defaultPalette, diskFs, logger);
+    };
+
   const auto loadFixture = [&](const std::string& name) {
-    const auto sprPath = getFixtureRoot() / "test/mdl/LoadSpriteModel" / (name + ".spr");
-    auto sprFile = fs::Disk::openFile(sprPath) | kdl::value();
-    auto reader = sprFile->reader().buffer();
-    return loadSpriteModel(name, reader, palette, logger);
+    return loadFixtureWithPalette(name, palette);
   };
 
   SECTION("billboard orientations")
@@ -134,6 +143,99 @@ TEST_CASE("loadSpriteModel")
       // regression check: the mesh must not be billboarded in the local z=0 plane
       CHECK(frame.intersect(vm::ray3f{{0, 0, 1000}, {0, 0, -1}}) == std::nullopt);
     }) | kdl::transform_error([](const auto& e) { FAIL(e); });
+  }
+
+  SECTION("Quake1 sprites use a hard alpha-test cutout")
+  {
+    loadFixture("ViewPlaneParallelUpright") | kdl::transform([&](const auto& modelData) {
+      const auto* skin = modelData.surfaces().front().skin(0u);
+      REQUIRE(skin != nullptr);
+      REQUIRE(skin->texture() != nullptr);
+
+      CHECK(skin->texture()->alphaDomain() == img::ImageAlphaDomain::Binary);
+      CHECK(skin->effectiveAlphaFunc());
+    }) | kdl::transform_error([](const auto& e) { FAIL(e); });
+  }
+
+  SECTION("Half-Life sprites derive transparency handling from their render mode")
+  {
+    const auto [fixtureName, expectedAlphaDomain] =
+      GENERATE(table<std::string, img::ImageAlphaDomain>({
+        {"RenderModeNormal", img::ImageAlphaDomain::Opaque},
+        {"RenderModeAlphaTest", img::ImageAlphaDomain::Binary},
+        {"RenderModeAdditive", img::ImageAlphaDomain::Graduated},
+        {"RenderModeIndexAlpha", img::ImageAlphaDomain::Graduated},
+      }));
+
+    loadFixture(fixtureName) | kdl::transform([&](const auto& modelData) {
+      const auto* skin = modelData.surfaces().front().skin(0u);
+      REQUIRE(skin != nullptr);
+      REQUIRE(skin->texture() != nullptr);
+
+      CHECK(skin->texture()->alphaDomain() == expectedAlphaDomain);
+
+      // Binary alpha gets a hard cutout; Graduated alpha gets real blending instead;
+      // Opaque needs neither.
+      CHECK(
+        skin->effectiveAlphaFunc().has_value()
+        == (expectedAlphaDomain == img::ImageAlphaDomain::Binary));
+      CHECK(
+        (skin->effectiveBlendFunc().enable == gl::MaterialBlendFunc::Enable::UseFactors)
+        == (expectedAlphaDomain == img::ImageAlphaDomain::Graduated));
+    }) | kdl::transform_error([](const auto& e) { FAIL(e); });
+  }
+
+  SECTION("empty picture groups")
+  {
+    // a frame with an empty picture group, followed by a frame with a 2*2 picture
+    loadFixture("EmptyPictureGroup") | kdl::transform([&](const auto& modelData) {
+      REQUIRE(modelData.frameCount() == 2u);
+
+      const auto& surface = modelData.surfaces().front();
+      REQUIRE(surface.skinCount() == 2u);
+
+      // the empty picture group gets the default texture, which has pixel data unlike the
+      // empty texture that replaces it if it cannot be loaded
+      CHECK(surface.skin(0u)->texture()->width() == 32u);
+      CHECK(!surface.skin(0u)->texture()->buffersIfLoaded().empty());
+
+      // the next frame is only parsed correctly if the empty group was skipped correctly
+      CHECK(surface.skin(1u)->texture()->width() == 2u);
+      CHECK(modelData.frames()[1].bounds() == vm::bbox3f{{-1, -1, -1}, {1, 1, 1}});
+    }) | kdl::transform_error([](const auto& e) { FAIL(e); });
+  }
+
+  SECTION("missing palette")
+  {
+    SECTION("Quake1 sprites require the palette")
+    {
+      loadFixtureWithPalette("ViewPlaneParallelUpright", std::nullopt)
+        | kdl::transform([&](const auto& modelData) {
+            CHECK(modelData.frameCount() == 1u);
+
+            const auto& surface = modelData.surfaces().front();
+            REQUIRE(surface.skinCount() == 1u);
+
+            // the picture gets the default texture, which has pixel data unlike the
+            // empty texture that replaces it if it cannot be loaded
+            const auto* texture = surface.skin(0u)->texture();
+            CHECK(texture->width() == 32u);
+            CHECK(!texture->buffersIfLoaded().empty());
+
+            const auto& frame = modelData.frames().front();
+            CHECK(frame.bounds() == vm::bbox3f{{x1, x1, y1}, {x2, x2, y2}});
+          })
+        | kdl::transform_error([](const auto& e) { FAIL(e); });
+
+      // the frame that requires the missing palette is reported
+      CHECK(logger.countMessages(LogLevel::Error) == 1);
+    }
+
+    SECTION("Half-Life sprites have an embedded palette")
+    {
+      CHECK(loadFixtureWithPalette("RenderModeNormal", std::nullopt).is_success());
+      CHECK(logger.countMessages(LogLevel::Error) == 0);
+    }
   }
 }
 

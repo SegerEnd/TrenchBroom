@@ -36,6 +36,7 @@
 #include "gl/FontManager.h"
 #include "gl/GlInterface.h"
 #include "gl/GlManager.h"
+#include "mdl/AssetManager.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
 #include "mdl/EditorContext.h"
@@ -90,6 +91,7 @@
 #include "ui/MapViewToolBox.h"
 #include "ui/MapWindow.h"
 #include "ui/QKeySequenceUtils.h"
+#include "ui/QMenuUtils.h"
 #include "ui/SelectionTool.h"
 #include "ui/SignalDelayer.h"
 
@@ -167,12 +169,8 @@ void MapViewBase::connectObservers()
   m_notifierConnection +=
     m_document.selectionDidChangeNotifier.connect(this, &MapViewBase::selectionDidChange);
 
-  m_notifierConnection += m_document.materialCollectionsDidChangeNotifier.connect(
-    this, &MapViewBase::materialCollectionsDidChange);
-  m_notifierConnection += m_document.entityDefinitionsDidChangeNotifier.connect(
-    this, &MapViewBase::entityDefinitionsDidChange);
   m_notifierConnection +=
-    m_document.modsDidChangeNotifier.connect(this, &MapViewBase::modsDidChange);
+    m_document.assetsDidChangeNotifier.connect(this, &MapViewBase::assetsDidChange);
   m_notifierConnection += m_document.editorContextDidChangeNotifier.connect(
     this, &MapViewBase::editorContextDidChange);
   m_notifierConnection += m_document.nodeVisibilityDidChangeNotifier.connect(
@@ -247,20 +245,11 @@ void MapViewBase::toolChanged(Tool&)
   update();
 }
 
-void MapViewBase::materialCollectionsDidChange()
+void MapViewBase::assetsDidChange()
 {
   // the lighting preview renderer holds the materials it resolved when it was built
   invalidateLightingPreviewRenderer();
-  update();
-}
-
-void MapViewBase::entityDefinitionsDidChange()
-{
   createActions();
-}
-
-void MapViewBase::modsDidChange()
-{
   update();
 }
 
@@ -315,7 +304,8 @@ void MapViewBase::updateSkyTexture(gl::Gl& gl)
     return;
   }
 
-  mdl::loadSkyBox(map.fileSystem(), skyName) | kdl::transform([&](auto skyTexture) {
+  const auto& fileSystem = map.assetManager().gameFileSystem();
+  mdl::loadSkyBox(fileSystem, skyName) | kdl::transform([&](auto skyTexture) {
     m_skyTexture = std::move(skyTexture);
     m_skyTexture->upload(gl);
     m_document.logger().info() << "Loaded sky '" << skyName << "'";
@@ -736,7 +726,9 @@ void MapViewBase::createPointEntity()
   auto& map = m_document.map();
 
   const auto classname = action->data().toString().toStdString();
-  if (const auto* definition = map.entityDefinitionManager().definition(classname))
+  if (
+    const auto* definition =
+      map.assetManager().entityDefinitionManager().definition(classname))
   {
     contract_assert(getType(*definition) == mdl::EntityDefinitionType::Point);
     createPointEntity(*definition);
@@ -753,7 +745,9 @@ void MapViewBase::createBrushEntity()
   auto& map = m_document.map();
 
   const auto classname = action->data().toString().toStdString();
-  if (const auto* definition = map.entityDefinitionManager().definition(classname))
+  if (
+    const auto* definition =
+      map.assetManager().entityDefinitionManager().definition(classname))
   {
     createBrushEntity(*definition);
   }
@@ -1238,7 +1232,7 @@ void MapViewBase::renderLightingPreview(
   {
     m_lightingPreviewRenderer = std::make_unique<render::LightmapPreviewRenderer>(
       *lightmapPreview,
-      m_document.map().materialManager(),
+      m_document.map().assetManager().materialManager(),
       m_document.map().tagManager());
   }
 
@@ -1484,7 +1478,7 @@ void MapViewBase::showPopupMenuLater()
     const auto* entityNode = dynamic_cast<const mdl::EntityNodeBase*>(hitNode);
     if (!entityNode)
     {
-      entityNode = mdl::findContainingEntity(hitNode);
+      entityNode = mdl::findContainingEntity(*hitNode);
     }
 
     if (entityNode && entityNode != &map.worldNode())
@@ -1520,8 +1514,8 @@ void MapViewBase::showPopupMenuLater()
     menu.addSeparator();
   }
 
-  menu.addMenu(makeEntityGroupsMenu(mdl::EntityDefinitionType::Point));
-  menu.addMenu(makeEntityGroupsMenu(mdl::EntityDefinitionType::Brush));
+  menu.addMenu(makeEntityGroupsMenu(mdl::EntityDefinitionType::Point, &menu));
+  menu.addMenu(makeEntityGroupsMenu(mdl::EntityDefinitionType::Brush, &menu));
 
   menu.exec(QCursor::pos());
 
@@ -1581,9 +1575,10 @@ void MapViewBase::dropEvent(QDropEvent* dropEvent)
   dropEvent->acceptProposedAction();
 }
 
-QMenu* MapViewBase::makeEntityGroupsMenu(const mdl::EntityDefinitionType type)
+QMenu* MapViewBase::makeEntityGroupsMenu(
+  const mdl::EntityDefinitionType type, QWidget* parent)
 {
-  auto* menu = new QMenu{};
+  auto* menu = new QMenu{parent};
 
   switch (type)
   {
@@ -1598,7 +1593,7 @@ QMenu* MapViewBase::makeEntityGroupsMenu(const mdl::EntityDefinitionType type)
   const auto enableMakeBrushEntity = canCreateBrushEntity();
 
   const auto& map = m_document.map();
-  for (const auto& group : map.entityDefinitionManager().groups())
+  for (const auto& group : map.assetManager().entityDefinitionManager().groups())
   {
     auto creatableDefinitions =
       filterAndSort(group.definitions, type, mdl::EntityDefinitionSortOrder::Name)
@@ -1610,7 +1605,7 @@ QMenu* MapViewBase::makeEntityGroupsMenu(const mdl::EntityDefinitionType type)
     if (!std::ranges::empty(creatableDefinitions))
     {
       const auto groupName = QString::fromStdString(displayName(group));
-      auto* groupMenu = new QMenu{groupName};
+      auto* groupMenu = new QMenu{groupName, menu};
 
       for (const auto* definition : creatableDefinitions)
       {
@@ -1634,6 +1629,7 @@ QMenu* MapViewBase::makeEntityGroupsMenu(const mdl::EntityDefinitionType type)
         action->setData(QVariant::fromValue(QString::fromStdString(definition->name)));
       }
 
+      splitMenu(*groupMenu, maxMenuSize(*screen()));
       menu->addMenu(groupMenu);
     }
   }
@@ -1683,7 +1679,7 @@ mdl::Node* MapViewBase::findNewGroupForObjects(const std::vector<mdl::Node*>& no
   const auto hits = pickResult().all(type(mdl::nodeHitType()));
   if (!hits.empty())
   {
-    auto* newGroup = mdl::findOutermostClosedGroup(mdl::hitToNode(hits.front()));
+    auto* newGroup = mdl::findOutermostClosedGroup(*mdl::hitToNode(hits.front()));
     if (newGroup && canReparentNodes(nodes, newGroup))
     {
       return newGroup;
@@ -1716,7 +1712,7 @@ mdl::GroupNode* MapViewBase::findGroupToMergeGroupsInto(
   const auto hits = pickResult().all(type(mdl::nodeHitType()));
   if (!hits.empty())
   {
-    if (auto* mergeTarget = findOutermostClosedGroup(mdl::hitToNode(hits.front())))
+    if (auto* mergeTarget = findOutermostClosedGroup(*mdl::hitToNode(hits.front())))
     {
       if (std::ranges::all_of(selection.nodes, [&](const auto* node) {
             return node == mergeTarget || canReparentNode(node, mergeTarget);
@@ -1746,7 +1742,7 @@ mdl::Node& MapViewBase::findNewParentEntityForNodes(
     pickResult().first(type(mdl::BrushNode::BrushHitType | mdl::PatchNode::PatchHitType));
   if (auto* hitNode = mdl::hitToNode(hit))
   {
-    if (auto* newParent = mdl::findContainingEntity(hitNode);
+    if (auto* newParent = mdl::findContainingEntity(*hitNode);
         newParent && newParent != &map.worldNode() && canReparentNodes(nodes, newParent))
     {
       return *newParent;

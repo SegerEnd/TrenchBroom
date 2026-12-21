@@ -2,6 +2,8 @@ add_executable(TbRenderLibTest)
 EMBED_UTF8_MANIFEST(TbRenderLibTest)
 
 target_sources(TbRenderLibTest PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/FaceRenderFixture.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/FaceRenderFixture.h
   ${CMAKE_CURRENT_SOURCE_DIR}/src/TestUtils.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/TestUtils.h
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_AllocationTracker.cpp
@@ -11,6 +13,7 @@ target_sources(TbRenderLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Circle.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Compass.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_DynamicLighting.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityDecalRenderer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_EntityLinkRenderer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_GridRenderer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_GroupLinkRenderer.cpp

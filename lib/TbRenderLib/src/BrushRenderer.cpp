@@ -22,11 +22,11 @@
 #include "gl/Material.h"
 #include "mdl/Brush.h"
 #include "mdl/BrushFace.h"
+#include "mdl/BrushGeometry.h"
 #include "mdl/BrushNode.h"
 #include "mdl/BrushRendererBrushCache.h"
 #include "mdl/EditorContext.h"
 #include "mdl/LuxelGrid.h"
-#include "mdl/Polyhedron.h"
 #include "mdl/SkyBox.h"
 #include "mdl/TagAttribute.h"
 #include "render/BrushRendererArrays.h"
@@ -278,8 +278,9 @@ void BrushRenderer::invalidate()
   m_invalidBrushes = m_allBrushes;
 
   contract_post(m_brushInfo.empty());
+  contract_post(m_transparentFaces->empty());
   contract_post(std::ranges::all_of(m_faceBatches, [](const auto& faceBatch) {
-    return faceBatch->opaqueFaces->empty() && faceBatch->transparentFaces->empty();
+    return faceBatch->opaqueFaces->empty();
   }));
 }
 
@@ -330,7 +331,10 @@ void BrushRenderer::clear()
   m_vertexArray = std::make_shared<BrushVertexArray>();
   m_edgeIndices = std::make_shared<BrushIndexArray>();
   m_faceBatches.clear();
+  m_transparentFaces = std::make_shared<MaterialToBrushIndicesMap>();
 
+  m_transparentFaceRenderer = FaceRenderer{
+    m_vertexArray, m_transparentFaces, m_faceColor, collectTransparentDrawItems()};
   m_edgeRenderer = IndexedEdgeRenderer{m_vertexArray, m_edgeIndices};
 }
 
@@ -462,18 +466,12 @@ void BrushRenderer::renderOpaqueFaces(RenderBatch& renderBatch)
 
 void BrushRenderer::renderTransparentFaces(RenderBatch& renderBatch)
 {
-  for (auto& faceBatch : m_faceBatches)
-  {
-    if (faceBatch->transparentFaces->empty())
-    {
-      continue;
-    }
-    faceBatch->transparentRenderer.setGrayscale(m_grayscale);
-    faceBatch->transparentRenderer.setTint(m_tint);
-    faceBatch->transparentRenderer.setTintColor(m_tintColor);
-    faceBatch->transparentRenderer.setAlpha(m_transparencyAlpha);
-    faceBatch->transparentRenderer.render(renderBatch);
-  }
+  m_transparentFaceRenderer.setGrayscale(m_grayscale);
+  m_transparentFaceRenderer.setTint(m_tint);
+  m_transparentFaceRenderer.setTintColor(m_tintColor);
+  m_transparentFaceRenderer.setAlpha(m_transparencyAlpha);
+  m_transparentFaceRenderer.setDisableDepthWrite(true);
+  m_transparentFaceRenderer.render(renderBatch);
 }
 
 void BrushRenderer::renderEdges(RenderBatch& renderBatch)
@@ -502,19 +500,30 @@ void BrushRenderer::validate()
     faceBatch->opaqueRenderer =
       FaceRenderer{m_vertexArray, faceBatch->opaqueFaces, m_faceColor};
     faceBatch->opaqueRenderer.setLuxelGrid(faceBatch->luxelGrid);
-    faceBatch->transparentRenderer =
-      FaceRenderer{m_vertexArray, faceBatch->transparentFaces, m_faceColor};
-    faceBatch->transparentRenderer.setLuxelGrid(faceBatch->luxelGrid);
   }
+  m_transparentFaceRenderer = FaceRenderer{
+    m_vertexArray, m_transparentFaces, m_faceColor, collectTransparentDrawItems()};
   m_edgeRenderer = IndexedEdgeRenderer{m_vertexArray, m_edgeIndices};
 }
 
 bool BrushRenderer::shouldDrawFaceInTransparentPass(
-  const mdl::BrushNode& brushNode, const mdl::BrushFace& face) const
+  const mdl::BrushNode& brushNode,
+  const mdl::BrushFace& face,
+  const gl::Material* material) const
 {
+  // A material with real per-pixel blending must always be drawn in the transparent pass
+  // (with depth-writes off) regardless of the X-ray/hidden-brush preference below --
+  // that preference only concerns the whole-brush fade, an unrelated feature.
+  if (
+    material
+    && material->effectiveBlendFunc().enable == gl::MaterialBlendFunc::Enable::UseFactors)
+  {
+    return true;
+  }
+
   if (m_transparencyAlpha >= 1.0f)
   {
-    // In this case, draw everything in the opaque pass
+    // In this case, draw everything else in the opaque pass
     // see: https://github.com/TrenchBroom/TrenchBroom/issues/2848
     return false;
   }
@@ -641,7 +650,7 @@ void BrushRenderer::validateBrush(const mdl::BrushNode& brushNode)
       if (cache.face->isMarked())
       {
         contract_assert(cache.material == material);
-        if (shouldDrawFaceInTransparentPass(brushNode, *cache.face))
+        if (shouldDrawFaceInTransparentPass(brushNode, *cache.face, material))
         {
           transparentIndexCount += triIndicesCountForPolygon(cache.vertexCount);
         }
@@ -654,7 +663,7 @@ void BrushRenderer::validateBrush(const mdl::BrushNode& brushNode)
 
     if (transparentIndexCount > 0)
     {
-      auto& faceVboMap = *faceBatch.transparentFaces;
+      auto& faceVboMap = *m_transparentFaces;
       auto& holderPtr = faceVboMap[material];
       if (holderPtr == nullptr)
       {
@@ -664,16 +673,17 @@ void BrushRenderer::validateBrush(const mdl::BrushNode& brushNode)
 
       auto [key, insertDest] =
         holderPtr->getPointerToInsertElementsAt(transparentIndexCount);
-      info.transparentFaceIndicesKeys.emplace_back(material, key);
 
       // process all faces with this material (they'll be consecutive)
       auto* currentDest = insertDest;
+      auto sortPositionSum = vm::vec3f{};
+      auto sortPositionCount = size_t{0};
       for (size_t j = i; j < nextI; ++j)
       {
         const auto& cache = facesSortedByMaterial[j];
         if (
           cache.face->isMarked()
-          && shouldDrawFaceInTransparentPass(brushNode, *cache.face))
+          && shouldDrawFaceInTransparentPass(brushNode, *cache.face, material))
         {
           addTriIndicesForPolygon(
             currentDest,
@@ -682,10 +692,19 @@ void BrushRenderer::validateBrush(const mdl::BrushNode& brushNode)
             cache.vertexCount);
 
           currentDest += triIndicesCountForPolygon(cache.vertexCount);
+
+          // Used to sort this (brush, material) group against every other transparent
+          // group by distance to the camera -- see FaceRenderer's sorted-draw mode.
+          sortPositionSum = sortPositionSum + vm::vec3f{cache.face->center()};
+          ++sortPositionCount;
         }
       }
 
       contract_assert(currentDest == (insertDest + transparentIndexCount));
+      contract_assert(sortPositionCount > 0);
+
+      info.transparentFaceIndicesKeys.emplace_back(
+        material, key, sortPositionSum / static_cast<float>(sortPositionCount));
     }
 
     if (opaqueIndexCount > 0)
@@ -708,7 +727,7 @@ void BrushRenderer::validateBrush(const mdl::BrushNode& brushNode)
         const auto& cache = facesSortedByMaterial[j];
         if (
           cache.face->isMarked()
-          && !shouldDrawFaceInTransparentPass(brushNode, *cache.face))
+          && !shouldDrawFaceInTransparentPass(brushNode, *cache.face, material))
         {
           addTriIndicesForPolygon(
             currentDest,
@@ -723,6 +742,25 @@ void BrushRenderer::validateBrush(const mdl::BrushNode& brushNode)
       contract_assert(currentDest == (insertDest + opaqueIndexCount));
     }
   }
+}
+
+std::shared_ptr<std::vector<TransparentDrawItem>> BrushRenderer::
+  collectTransparentDrawItems() const
+{
+  auto items = std::make_shared<std::vector<TransparentDrawItem>>();
+  for (const auto& [brushNode, info] : m_brushInfo)
+  {
+    for (const auto& key : info.transparentFaceIndicesKeys)
+    {
+      items->push_back(TransparentDrawItem{
+        key.material,
+        key.block->pos,
+        key.block->size,
+        key.sortPosition,
+        info.faceBatch->luxelGrid});
+    }
+  }
+  return items;
 }
 
 void BrushRenderer::addBrush(const mdl::BrushNode& brushNode)
@@ -787,16 +825,16 @@ void BrushRenderer::removeBrushFromVbo(const mdl::BrushNode& brushNode)
       faceBatch.opaqueFaces->erase(material);
     }
   }
-  for (const auto& [material, transparentKey] : info.transparentFaceIndicesKeys)
+  for (const auto& transparentKey : info.transparentFaceIndicesKeys)
   {
-    auto faceIndexHolder = faceBatch.transparentFaces->at(material);
-    faceIndexHolder->zeroElementsWithKey(transparentKey);
+    auto faceIndexHolder = m_transparentFaces->at(transparentKey.material);
+    faceIndexHolder->zeroElementsWithKey(transparentKey.block);
 
     if (!faceIndexHolder->hasValidIndices())
     {
       // There are no indices left to render for this material, so delete the <Material,
       // BrushIndexArray> entry from the map
-      faceBatch.transparentFaces->erase(material);
+      m_transparentFaces->erase(transparentKey.material);
     }
   }
 

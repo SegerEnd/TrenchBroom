@@ -40,6 +40,7 @@
 #include "vm/scalar.h"
 #include "vm/segment.h"
 
+#include <iterator>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -170,7 +171,10 @@ BrushFace createParaxial(
            point1,
            point2,
            materialName,
-           UvCoordSystem{ParaxialUvCoordSystem{point0, point1, point2, UvAttributes{}}},
+           UvCoordSystem{
+             ParaxialUvCoordSystem::createFromPoints(
+               point0, point1, point2, UvAttributes{})
+             | kdl::value()},
            SurfaceAttributes{})
          | kdl::value();
 }

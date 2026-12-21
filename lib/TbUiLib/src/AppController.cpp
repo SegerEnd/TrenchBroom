@@ -27,6 +27,7 @@
 #include <QOpenGLContext>
 #include <QOpenGLFunctions_2_1>
 #include <QSurfaceFormat>
+#include <QTemporaryFile>
 #include <QTimer>
 
 #include "base/Logger.h"
@@ -61,10 +62,13 @@
 #include "update/Updater.h"
 
 #include "kd/const_overload.h"
+#include "kd/contracts.h"
+#include "kd/filesystem_utils.h"
+#include "kd/ranges/contains.h"
 #include "kd/ranges/join_with_view.h"
 #include "kd/ranges/to.h"
 #include "kd/task_manager.h"
-#include "kd/vector_utils.h"
+#include "kd/unpack.h"
 
 #include <fmt/format.h>
 #include <fmt/ostream.h>
@@ -81,7 +85,7 @@ auto createEnvironmentConfig()
 {
   return std::make_unique<mdl::EnvironmentConfig>(mdl::EnvironmentConfig{
     .appFolderPath = SystemPaths::appDirectory(),
-    .userDataFolderPath = SystemPaths::userDataDirectory(),
+    .documentsFolderPath = SystemPaths::documentsDirectory(),
     .tempFolderPath = SystemPaths::tempDirectory(),
     .defaultAssetFolderPaths =
       SystemPaths::findResourceDirectories(std::filesystem::path{"defaults"}),
@@ -99,10 +103,11 @@ auto createGameManager()
              if (!warnings.empty())
              {
                const auto body =
-                 warnings | std::views::transform([](const auto& pair) {
-                   const auto& [path, warning] = pair;
-                   return fmt::format("<b>{}</b><br>{}", path.string(), warning);
-                 })
+                 warnings
+                 | std::views::transform(
+                   kdl::unpack([](const auto& path, const auto& warning) {
+                     return fmt::format("<b>{}</b><br>{}", path.string(), warning);
+                   }))
                  | kdl::views::join_with("<br><br>"s) | kdl::ranges::to<std::string>();
 
                auto messageBox = QMessageBox{};
@@ -121,7 +126,7 @@ auto createGameManager()
 
 auto createMapWindowManager(AppController& appController)
 {
-  return new MapWindowManager{appController, AppController::useSDI};
+  return new MapWindowManager{appController};
 }
 
 auto createRecentDocuments(QObject* parent)
@@ -137,11 +142,10 @@ auto createRecentDocuments(QObject* parent)
 std::optional<std::tuple<std::string, mdl::MapFormat>> detectOrQueryGameAndFormat(
   AppController& appController, const std::filesystem::path& path)
 {
-  return fs::Disk::withInputStream(path, mdl::readMapHeader)
-         | kdl::transform(
-           [&](auto detectedGameNameAndMapFormat)
+  return kdl::with_istream(path, mdl::readMapHeader)
+         | kdl::transform(kdl::unpack(
+           [&](auto gameName, auto mapFormat)
              -> std::optional<std::tuple<std::string, mdl::MapFormat>> {
-             auto [gameName, mapFormat] = detectedGameNameAndMapFormat;
              const auto& gameManager = appController.gameManager();
              const auto gameList = gameManager.gameInfos()
                                    | std::views::transform([](const auto& gameInfo) {
@@ -150,7 +154,7 @@ std::optional<std::tuple<std::string, mdl::MapFormat>> detectOrQueryGameAndForma
                                    | kdl::ranges::to<std::vector>();
 
              if (
-               gameName == std::nullopt || !kdl::vec_contains(gameList, *gameName)
+               gameName == std::nullopt || !kdl::ranges::contains(gameList, *gameName)
                || mapFormat == mdl::MapFormat::Unknown)
              {
                auto queriedGameNameAndMapFormat =
@@ -163,9 +167,47 @@ std::optional<std::tuple<std::string, mdl::MapFormat>> detectOrQueryGameAndForma
                std::tie(gameName, mapFormat) = *queriedGameNameAndMapFormat;
              }
 
-             return std::optional{std::tuple{std::move(*gameName), mapFormat}};
-           })
+             return std::tuple{std::move(*gameName), mapFormat};
+           }))
          | kdl::transform_error([](const auto&) { return std::nullopt; }) | kdl::value();
+}
+
+/**
+ * Opens the given URL in the default browser.
+ *
+ * Not every platform retains the fragment of a file URL when asked to open it (macOS
+ * doesn't, for example), so for such a URL, the browser is always sent to the given
+ * temporary page instead, which is overwritten to redirect to the URL.
+ */
+void openInBrowser(const QUrl& url, QTemporaryFile& redirectFile)
+{
+  if (!url.isLocalFile() || !url.hasFragment())
+  {
+    QDesktopServices::openUrl(url);
+    return;
+  }
+
+  const auto target = url.toString(QUrl::FullyEncoded).toHtmlEscaped().toStdString();
+  const auto html = fmt::format(
+    R"(<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="0; url={0}">
+</head>
+<body>
+<a href="{0}">{0}</a>
+</body>
+</html>
+)",
+    target);
+
+  const auto written =
+    redirectFile.open() && redirectFile.resize(0)
+    && redirectFile.write(html.data(), qint64(html.size())) == qint64(html.size());
+  redirectFile.close();
+
+  QDesktopServices::openUrl(written ? QUrl::fromLocalFile(redirectFile.fileName()) : url);
 }
 
 } // namespace
@@ -189,6 +231,9 @@ AppController::AppController(
   , m_actionManager{std::make_unique<ActionManager>()}
   , m_welcomeWindow{std::make_unique<WelcomeWindow>(*this)}
   , m_aboutDialog{std::make_unique<AboutDialog>(*this)}
+  , m_manualRedirectFile{new QTemporaryFile{
+      pathAsQString(SystemPaths::tempDirectory() / "TrenchBroom-redirect-XXXXXX.html"),
+      this}}
 {
   using namespace std::chrono_literals;
 
@@ -382,13 +427,18 @@ void AppController::showWelcomeWindow()
 {
   m_welcomeWindow->show();
   m_welcomeWindow->raise();
+  m_welcomeWindow->activateWindow();
 }
 
-void AppController::showManual()
+void AppController::showManual(const QString& fragment)
 {
   const auto manualPath = SystemPaths::findResourceFile("manual/index.html");
-  const auto manualPathUrl = QUrl::fromLocalFile(pathAsQString(manualPath));
-  QDesktopServices::openUrl(manualPathUrl);
+  auto manualPathUrl = QUrl::fromLocalFile(pathAsQString(manualPath));
+  if (!fragment.isEmpty())
+  {
+    manualPathUrl.setFragment(fragment);
+  }
+  openInBrowser(manualPathUrl, *m_manualRedirectFile);
 }
 
 void AppController::showPreferences()

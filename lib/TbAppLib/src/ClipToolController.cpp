@@ -30,7 +30,6 @@
 #include "mdl/HitAdapter.h"
 #include "mdl/HitFilter.h"
 #include "mdl/PickResult.h"
-#include "mdl/Polyhedron.h"
 #include "render/RenderContext.h"
 #include "ui/ClipTool.h"
 #include "ui/HandleDragTracker.h"
@@ -181,7 +180,7 @@ public:
 };
 
 std::vector<const mdl::BrushFace*> selectIncidentFaces(
-  const mdl::BrushNode* brushNode, const mdl::BrushFace& face, const vm::vec3d& hitPoint)
+  const mdl::BrushNode& brushNode, const mdl::BrushFace& face, const vm::vec3d& hitPoint)
 {
   static const auto MaxDistance = vm::constants<double>::almost_zero();
 
@@ -200,7 +199,7 @@ std::vector<const mdl::BrushFace*> selectIncidentFaces(
 
   if (closestVertex != nullptr)
   {
-    const mdl::Brush& brush = brushNode->brush();
+    const mdl::Brush& brush = brushNode.brush();
     return brush.incidentFaces(closestVertex);
   }
 
@@ -225,8 +224,8 @@ std::vector<const mdl::BrushFace*> selectIncidentFaces(
     if (firstFaceIndex && secondFaceIndex)
     {
       return {
-        &brushNode->brush().face(*firstFaceIndex),
-        &brushNode->brush().face(*secondFaceIndex)};
+        &brushNode.brush().face(*firstFaceIndex),
+        &brushNode.brush().face(*secondFaceIndex)};
     }
   }
 
@@ -234,7 +233,7 @@ std::vector<const mdl::BrushFace*> selectIncidentFaces(
 }
 
 std::vector<vm::vec3d> selectHelpVectors(
-  const mdl::BrushNode* brushNode, const mdl::BrushFace& face, const vm::vec3d& hitPoint)
+  const mdl::BrushNode& brushNode, const mdl::BrushFace& face, const vm::vec3d& hitPoint)
 {
   auto result = std::vector<vm::vec3d>{};
   for (const mdl::BrushFace* incidentFace :
@@ -414,7 +413,7 @@ private:
     return m_delegate->setClipFace(inputState);
   }
 
-  std::unique_ptr<GestureTracker> acceptMouseDrag(const InputState& inputState) override
+  std::unique_ptr<GestureTracker> doAcceptMouseDrag(const InputState& inputState) override
   {
     if (
       inputState.mouseButtons() != MouseButtons::Left
@@ -503,7 +502,7 @@ private:
 
   const Tool& tool() const override { return m_delegate->tool(); }
 
-  std::unique_ptr<GestureTracker> acceptMouseDrag(const InputState& inputState) override
+  std::unique_ptr<GestureTracker> doAcceptMouseDrag(const InputState& inputState) override
   {
     if (
       inputState.mouseButtons() != MouseButtons::Left

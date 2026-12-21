@@ -404,6 +404,109 @@ Target this entity with a misc_model to have the model attached to the entity (s
         });
     }
 
+    SECTION("parseListPropertyDefinitionIgnoresOtherElements")
+    {
+      const auto file = R"(
+<?xml version="1.0"?>
+<classes>
+  <list name="colorIndex">
+    <other name="black" value="3"/>
+    <item name="white" value="0"/>
+    <other name="blue" value="4"/>
+    <item name="red" value="1"/>
+    <other name="yellow" value="5"/>
+  </list>
+  <point name="_skybox" color="0.77 0.88 1.0" box="-4 -4 -4 4 4 4">
+    <colorIndex key="count" name="Text Color" value="0">Color of the text.</colorIndex>
+  </point>
+</classes>
+            )";
+
+      auto parser = EntParser{file, RgbaF{1.0f, 1.0f, 1.0f, 1.0f}};
+      auto status = TestParserStatus{};
+
+      CHECK(
+        parser.parseDefinitions(status)
+        == std::vector<mdl::EntityDefinition>{
+          {
+            "_skybox",
+            RgbF{0.77f, 0.88f, 1.0f},
+            "",
+            {
+              {"count",
+               mdl::PropertyValueTypes::Choice{
+                 {
+                   {"0", "white"},
+                   {"1", "red"},
+                 },
+                 "0"},
+               "Text Color",
+               "Color of the text."},
+            },
+            mdl::PointEntityDefinition{
+              {{-4, -4, -4}, {4, 4, 4}},
+              {},
+              {},
+            },
+          },
+        });
+    }
+
+    SECTION("parseSpawnflagsIgnoresOtherElements")
+    {
+      const auto file = R"(
+<?xml version="1.0"?>
+<classes>
+  <point name="_skybox" color="0.77 0.88 1.0" box="-4 -4 -4 4 4 4">
+    <angle key="angle" name="Yaw Angle" bit="2">Rotation angle.</angle>
+    <flag key="X_AXIS" name="X Axis" bit="0">Moves along the X axis.</flag>
+    <angles key="angles" name="Pitch Yaw Roll" bit="3">Rotation angles.</angles>
+    <flag key="Y_AXIS" name="Y Axis" bit="1">Moves along the Y axis.</flag>
+    <sound key="noise" name="Sound File" bit="4">Sound to play.</sound>
+  </point>
+</classes>
+            )";
+
+      auto parser = EntParser{file, RgbaF{1.0f, 1.0f, 1.0f, 1.0f}};
+      auto status = TestParserStatus{};
+
+      CHECK(
+        parser.parseDefinitions(status)
+        == std::vector<mdl::EntityDefinition>{
+          {
+            "_skybox",
+            RgbF{0.77f, 0.88f, 1.0f},
+            "",
+            {
+              {"spawnflags",
+               mdl::PropertyValueTypes::Flags{{
+                 {1, "X_AXIS", "X Axis"},
+                 {2, "Y_AXIS", "Y Axis"},
+               }},
+               "",
+               ""},
+              {"angle",
+               mdl::PropertyValueTypes::Unknown{},
+               "Yaw Angle",
+               "Rotation angle."},
+              {"angles",
+               mdl::PropertyValueTypes::Unknown{},
+               "Pitch Yaw Roll",
+               "Rotation angles."},
+              {"noise",
+               mdl::PropertyValueTypes::Unknown{},
+               "Sound File",
+               "Sound to play."},
+            },
+            mdl::PointEntityDefinition{
+              {{-4, -4, -4}, {4, 4, 4}},
+              {},
+              {},
+            },
+          },
+        });
+    }
+
     SECTION("parseBooleanProperty")
     {
       const auto file = R"(
@@ -545,6 +648,100 @@ Target this entity with a misc_model to have the model attached to the entity (s
                   el::lit("models/powerups/ammo/bfgam.md3")),
                 el::lit("models/powerups/ammo/bfgam2.md3"),
               })},
+              {},
+            },
+          },
+        });
+    }
+
+    SECTION("parseMalformedElModelDefinitionFallsBackToLiteralPath")
+    {
+      // Content that looks like an EL expression (starts with '{') but doesn't actually
+      // parse as one still falls back to being treated as a literal path, same as a plain
+      // path that never looked like EL to begin with.
+      const std::string file = R"(
+<?xml version="1.0"?>
+<classes>
+<point name="ammo_bfg" color=".3 .3 1" box="-16 -16 -16 16 16 16" model="{ this is not valid EL" />
+</classes>
+            )";
+
+      auto parser = EntParser{file, RgbaF{1.0f, 1.0f, 1.0f, 1.0f}};
+      auto status = TestParserStatus{};
+
+      CHECK(
+        parser.parseDefinitions(status)
+        == std::vector<mdl::EntityDefinition>{
+          {
+            "ammo_bfg",
+            RgbF{0.3f, 0.3f, 1.0f},
+            "",
+            {},
+            mdl::PointEntityDefinition{
+              {{-16, -16, -16}, {16, 16, 16}},
+              mdl::ModelDefinition{
+                el::lit(el::MapType{{"path", el::Value{"{ this is not valid EL"}}})},
+              {},
+            },
+          },
+        });
+    }
+
+    SECTION("parseLegacyModelDefinitionThatParsesAsEl")
+    {
+      // A raw path such as progs/player would parse as a division if it were treated as
+      // an EL expression.
+      const std::string file = R"(
+<?xml version="1.0"?>
+<classes>
+<point name="ammo_bfg" color=".3 .3 1" box="-16 -16 -16 16 16 16" model="progs/player" />
+</classes>
+            )";
+
+      auto parser = EntParser{file, RgbaF{1.0f, 1.0f, 1.0f, 1.0f}};
+      auto status = TestParserStatus{};
+
+      CHECK(
+        parser.parseDefinitions(status)
+        == std::vector<mdl::EntityDefinition>{
+          {
+            "ammo_bfg",
+            RgbF{0.3f, 0.3f, 1.0f},
+            "",
+            {},
+            mdl::PointEntityDefinition{
+              {{-16, -16, -16}, {16, 16, 16}},
+              mdl::ModelDefinition{
+                el::lit(el::MapType{{"path", el::Value{"progs/player"}}})},
+              {},
+            },
+          },
+        });
+    }
+
+    SECTION("parseELStringLiteralModelDefinition")
+    {
+      const std::string file = R"(
+<?xml version="1.0"?>
+<classes>
+<point name="ammo_bfg" color=".3 .3 1" box="-16 -16 -16 16 16 16" model="'progs/player.mdl'" />
+</classes>
+            )";
+
+      auto parser = EntParser{file, RgbaF{1.0f, 1.0f, 1.0f, 1.0f}};
+      auto status = TestParserStatus{};
+
+      CHECK(
+        parser.parseDefinitions(status)
+        == std::vector<mdl::EntityDefinition>{
+          {
+            "ammo_bfg",
+            RgbF{0.3f, 0.3f, 1.0f},
+            "",
+            {},
+            mdl::PointEntityDefinition{
+              {{-16, -16, -16}, {16, 16, 16}},
+              mdl::ModelDefinition{el::lit("progs/player.mdl")},
               {},
             },
           },

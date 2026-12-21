@@ -20,6 +20,7 @@
 #include "TestPreferenceStore.h"
 #include "base/PreferenceManager.h"
 #include "gl/Vertex.h"
+#include "mdl/AssetManager.h"
 #include "mdl/Entity.h"
 #include "mdl/EntityDefinitionManager.h"
 #include "mdl/EntityLinkManager.h"
@@ -33,6 +34,8 @@
 #include "mdl/TestFactory.h"
 #include "prefs/Preferences.h"
 #include "render/EntityLinkRenderer.h"
+
+#include "kd/vector_utils.h"
 
 #include "vm/vec.h"
 
@@ -73,7 +76,7 @@ TEST_CASE("EntityLinkRenderer")
   constexpr auto sourceClassname = "source_definition";
   constexpr auto targetClassname = "target_definition";
 
-  map.entityDefinitionManager().setDefinitions(
+  map.assetManager().entityDefinitionManager().setDefinitions(
     {{sourceClassname,
       {},
       {},
@@ -87,18 +90,24 @@ TEST_CASE("EntityLinkRenderer")
         {Targetname, mdl::PropertyValueTypes::LinkTarget{}, {}, {}},
       }}});
 
-  auto* sourceNode = new mdl::EntityNode{mdl::Entity{{
+  auto sourceNodePtr = std::make_unique<mdl::EntityNode>(mdl::Entity{{
     {Classname, sourceClassname},
     {Target, "link"},
     {Origin, "0 0 0"},
-  }}};
-  auto* targetNode = new mdl::EntityNode{mdl::Entity{{
+  }});
+  auto* sourceNode = sourceNodePtr.get();
+  auto targetNodePtr = std::make_unique<mdl::EntityNode>(mdl::Entity{{
     {Classname, targetClassname},
     {Targetname, "link"},
     {Origin, "64 0 0"},
-  }}};
+  }});
+  auto* targetNode = targetNodePtr.get();
 
-  mdl::addNodes(map, {{&mdl::parentForNodes(map), {sourceNode, targetNode}}});
+  mdl::addNodes(
+    map,
+    mdl::parentForNodes(map),
+    kdl::vec_from<std::unique_ptr<mdl::Node>>(
+      std::move(sourceNodePtr), std::move(targetNodePtr)));
   REQUIRE(map.entityLinkManager().hasLink(*sourceNode, *targetNode, Target));
 
   const auto defaultColor = Color{RgbaF{0, 1, 0, 1}};

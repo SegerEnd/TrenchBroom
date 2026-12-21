@@ -106,8 +106,8 @@ TEST_CASE("WorldReader")
 
     const auto& worldNode = worldResult.value();
     CHECK(worldNode != nullptr);
-    CHECK(worldNode->childCount() == 1u);
-    auto* defaultLayer = dynamic_cast<mdl::LayerNode*>(worldNode->children().at(0));
+    REQUIRE(worldNode->childCount() == 1u);
+    auto* defaultLayer = dynamic_cast<mdl::LayerNode*>(worldNode->children()[0]);
     REQUIRE(defaultLayer != nullptr);
     REQUIRE(!defaultLayer->hasChildren());
 
@@ -162,7 +162,7 @@ TEST_CASE("WorldReader")
     const auto& world = worldResult.value();
     REQUIRE(world != nullptr);
     REQUIRE(world->childCount() == 1u);
-    auto* defaultLayer = dynamic_cast<mdl::LayerNode*>(world->children().at(0));
+    auto* defaultLayer = dynamic_cast<mdl::LayerNode*>(world->children()[0]);
     REQUIRE(defaultLayer != nullptr);
 
     CHECK(defaultLayer->layer().color() == Color{RgbF{0.0f, 1.0f, 0.0f}});
@@ -763,10 +763,10 @@ TEST_CASE("WorldReader")
     REQUIRE(worldResult);
 
     const auto& world = worldResult.value();
-    CHECK(world->childCount() == 2u);
+    REQUIRE(world->childCount() == 2u);
 
-    auto* defaultLayerNode = dynamic_cast<mdl::LayerNode*>(world->children().at(0));
-    auto* myLayerNode = dynamic_cast<mdl::LayerNode*>(world->children().at(1));
+    auto* defaultLayerNode = dynamic_cast<mdl::LayerNode*>(world->children()[0]);
+    auto* myLayerNode = dynamic_cast<mdl::LayerNode*>(world->children()[1]);
     CHECK(defaultLayerNode != nullptr);
     CHECK(myLayerNode != nullptr);
 
@@ -814,9 +814,9 @@ TEST_CASE("WorldReader")
     REQUIRE(world->childCount() == 3u);
 
     // NOTE: They are listed in world->children() in file order, not sort index order
-    auto* defaultLayerNode = dynamic_cast<mdl::LayerNode*>(world->children().at(0));
-    auto* sortNode1 = dynamic_cast<mdl::LayerNode*>(world->children().at(1));
-    auto* sortNode0 = dynamic_cast<mdl::LayerNode*>(world->children().at(2));
+    auto* defaultLayerNode = dynamic_cast<mdl::LayerNode*>(world->children()[0]);
+    auto* sortNode1 = dynamic_cast<mdl::LayerNode*>(world->children()[1]);
+    auto* sortNode0 = dynamic_cast<mdl::LayerNode*>(world->children()[2]);
 
     REQUIRE(defaultLayerNode != nullptr);
     REQUIRE(sortNode0 != nullptr);
@@ -873,13 +873,13 @@ TEST_CASE("WorldReader")
     REQUIRE(worldResult);
 
     const auto& world = worldResult.value();
-    CHECK(world->childCount() == 4u);
+    REQUIRE(world->childCount() == 4u);
 
     // NOTE: They are listed in world->children() in file order, not sort index order
-    auto* defaultLayerNode = dynamic_cast<mdl::LayerNode*>(world->children().at(0));
-    auto* sortNode5 = dynamic_cast<mdl::LayerNode*>(world->children().at(1));
-    auto* sortNode3 = dynamic_cast<mdl::LayerNode*>(world->children().at(2));
-    auto* sortNode1 = dynamic_cast<mdl::LayerNode*>(world->children().at(3));
+    auto* defaultLayerNode = dynamic_cast<mdl::LayerNode*>(world->children()[0]);
+    auto* sortNode5 = dynamic_cast<mdl::LayerNode*>(world->children()[1]);
+    auto* sortNode3 = dynamic_cast<mdl::LayerNode*>(world->children()[2]);
+    auto* sortNode1 = dynamic_cast<mdl::LayerNode*>(world->children()[3]);
 
     REQUIRE(nullptr != defaultLayerNode);
     REQUIRE(nullptr != sortNode1);
@@ -952,16 +952,16 @@ TEST_CASE("WorldReader")
     REQUIRE(worldResult);
 
     const auto& world = worldResult.value();
-    CHECK(world->childCount() == 7u);
+    REQUIRE(world->childCount() == 7u);
 
     // NOTE: They are listed in world->children() in file order, not sort index order
-    auto* defaultLayerNode = dynamic_cast<mdl::LayerNode*>(world->children().at(0));
-    auto* sortMinusOneNode = dynamic_cast<mdl::LayerNode*>(world->children().at(1));
-    auto* sortNode8 = dynamic_cast<mdl::LayerNode*>(world->children().at(2));
-    auto* sortNode8second = dynamic_cast<mdl::LayerNode*>(world->children().at(3));
-    auto* sortNode10 = dynamic_cast<mdl::LayerNode*>(world->children().at(4));
-    auto* sortNode10second = dynamic_cast<mdl::LayerNode*>(world->children().at(5));
-    auto* sortNode12 = dynamic_cast<mdl::LayerNode*>(world->children().at(6));
+    auto* defaultLayerNode = dynamic_cast<mdl::LayerNode*>(world->children()[0]);
+    auto* sortMinusOneNode = dynamic_cast<mdl::LayerNode*>(world->children()[1]);
+    auto* sortNode8 = dynamic_cast<mdl::LayerNode*>(world->children()[2]);
+    auto* sortNode8second = dynamic_cast<mdl::LayerNode*>(world->children()[3]);
+    auto* sortNode10 = dynamic_cast<mdl::LayerNode*>(world->children()[4]);
+    auto* sortNode10second = dynamic_cast<mdl::LayerNode*>(world->children()[5]);
+    auto* sortNode12 = dynamic_cast<mdl::LayerNode*>(world->children()[6]);
 
     REQUIRE(nullptr != defaultLayerNode);
     REQUIRE(nullptr != sortMinusOneNode);
@@ -1169,11 +1169,11 @@ TEST_CASE("WorldReader")
     REQUIRE(worldResult);
 
     const auto& world = worldResult.value();
-    CHECK(world->childCount() == 2u);
+    REQUIRE(world->childCount() == 2u);
 
     // NOTE: They are listed in world->children() in file order, not sort index order
-    auto* defaultLayerNode = dynamic_cast<mdl::LayerNode*>(world->children().at(0));
-    auto* customLayerNode = dynamic_cast<mdl::LayerNode*>(world->children().at(1));
+    auto* defaultLayerNode = dynamic_cast<mdl::LayerNode*>(world->children()[0]);
+    auto* customLayerNode = dynamic_cast<mdl::LayerNode*>(world->children()[1]);
 
     REQUIRE(defaultLayerNode != nullptr);
     REQUIRE(customLayerNode != nullptr);
@@ -1316,6 +1316,222 @@ common/caulk
       }));
   }
 
+  SECTION("Worldspawn properties after brushes")
+  {
+    // See https://github.com/TrenchBroom/TrenchBroom/issues/5589
+
+    const auto data = R"(
+{
+{
+( 0 0 0 ) ( 0 1 0 ) ( 0 0 1 ) WALL3_4 0 0 0 1 1
+( 0 0 0 ) ( 0 0 1 ) ( 1 0 0 ) WALL3_4 0 0 0 1 1
+( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 64 65 64 ) ( 65 64 64 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 65 64 64 ) ( 64 64 65 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 64 64 65 ) ( 64 65 64 ) WALL3_4 0 0 0 1 1
+}
+"classname" "worldspawn"
+"message" "Properties after the brush"
+}
+)";
+
+    auto reader = WorldReader{data, mdl::MapFormat::Standard, {}};
+
+    auto worldResult = reader.read(worldBounds, status, taskManager);
+    REQUIRE(worldResult);
+
+    const auto& worldNode = worldResult.value();
+    CHECK(
+      worldNode->entity().properties()
+      == std::vector<mdl::EntityProperty>{
+        {"classname", "worldspawn"},
+        {"message", "Properties after the brush"},
+      });
+    CHECK(worldNode->lineNumber() == 2u);
+    CHECK(worldNode->lineCount() == 12u);
+
+    const auto* defaultLayerNode = worldNode->defaultLayer();
+    REQUIRE(defaultLayerNode->childCount() == 1u);
+
+    const auto* brushNode =
+      dynamic_cast<mdl::BrushNode*>(defaultLayerNode->children().front());
+    REQUIRE(brushNode != nullptr);
+    CHECK(brushNode->brush().bounds() == vm::bbox3d{{0, 0, 0}, {64, 64, 64}});
+  }
+
+  SECTION("Properties between brushes and patches")
+  {
+    const auto data = R"(
+{
+"classname" "worldspawn"
+{
+( 64 64 64 ) ( 64 -64 64 ) ( -64 64 64 ) common/caulk 0 0 0 1 1 134217728 0 0
+( 64 64 64 ) ( -64 64 64 ) ( 64 64 -64 ) common/caulk 0 0 0 1 1 134217728 0 0
+( 64 64 64 ) ( 64 64 -64 ) ( 64 -64 64 ) common/caulk 0 0 0 1 1 134217728 0 0
+( -64 -64 -64 ) ( 64 -64 -64 ) ( -64 64 -64 ) common/caulk 0 0 0 1 1 134217728 0 0
+( -64 -64 -64 ) ( -64 -64 64 ) ( 64 -64 -64 ) common/caulk 0 0 0 1 1 134217728 0 0
+( -64 -64 -64 ) ( -64 64 -64 ) ( -64 -64 64 ) common/caulk 0 0 0 1 1 134217728 0 0
+}
+"message" "Between the brush and the patch"
+{
+patchDef2
+{
+common/caulk
+( 3 3 0 0 0 )
+(
+( ( 0 0 4 0 0 ) ( 0 32 4 0 0.5 ) ( 0 64 4 0 1 ) )
+( ( 32 0 4 0.5 0 ) ( 32 32 4 0.5 0.5 ) ( 32 64 4 0.5 1 ) )
+( ( 64 0 4 1 0 ) ( 64 32 4 1 0.5 ) ( 64 64 4 1 1 ) )
+)
+}
+}
+"_keeplights" "1"
+}
+)";
+
+    auto reader = WorldReader{data, mdl::MapFormat::Quake3, {}};
+
+    auto worldResult = reader.read(worldBounds, status, taskManager);
+    REQUIRE(worldResult);
+
+    const auto& worldNode = worldResult.value();
+    CHECK(
+      worldNode->entity().properties()
+      == std::vector<mdl::EntityProperty>{
+        {"classname", "worldspawn"},
+        {"message", "Between the brush and the patch"},
+        {"_keeplights", "1"},
+      });
+
+    const auto* defaultLayerNode = worldNode->defaultLayer();
+    REQUIRE(defaultLayerNode->childCount() == 2u);
+
+    const auto* brushNode =
+      dynamic_cast<mdl::BrushNode*>(defaultLayerNode->children()[0]);
+    REQUIRE(brushNode != nullptr);
+    CHECK(brushNode->brush().bounds() == vm::bbox3d{64.0});
+
+    const auto* patchNode =
+      dynamic_cast<mdl::PatchNode*>(defaultLayerNode->children()[1]);
+    REQUIRE(patchNode != nullptr);
+    CHECK(patchNode->patch().materialName() == "common/caulk");
+    CHECK(patchNode->patch().pointRowCount() == 3);
+    CHECK(patchNode->patch().pointColumnCount() == 3);
+  }
+
+  SECTION("Duplicate properties before and after brushes")
+  {
+    const auto data = R"(
+{
+"classname" "worldspawn"
+"message" "Before the brush"
+{
+( 0 0 0 ) ( 0 1 0 ) ( 0 0 1 ) WALL3_4 0 0 0 1 1
+( 0 0 0 ) ( 0 0 1 ) ( 1 0 0 ) WALL3_4 0 0 0 1 1
+( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 64 65 64 ) ( 65 64 64 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 65 64 64 ) ( 64 64 65 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 64 64 65 ) ( 64 65 64 ) WALL3_4 0 0 0 1 1
+}
+"message" "After the brush"
+}
+)";
+
+    auto reader = WorldReader{data, mdl::MapFormat::Standard, {}};
+
+    auto worldResult = reader.read(worldBounds, status, taskManager);
+    REQUIRE(worldResult);
+
+    const auto& worldNode = worldResult.value();
+    CHECK(
+      worldNode->entity().properties()
+      == std::vector<mdl::EntityProperty>{
+        {"classname", "worldspawn"},
+        {"message", "Before the brush"},
+      });
+    CHECK(
+      status.messages(LogLevel::Warn)
+      == std::vector<std::string>{
+        "At line 13, column 1: Ignoring duplicate entity property 'message'",
+      });
+  }
+
+  SECTION("Malformed properties after brushes")
+  {
+    using WorldResult = Result<std::unique_ptr<mdl::WorldNode>>;
+
+    SECTION("Missing property value")
+    {
+      const auto data = R"(
+{
+"classname" "worldspawn"
+{
+( 0 0 0 ) ( 0 1 0 ) ( 0 0 1 ) WALL3_4 0 0 0 1 1
+( 0 0 0 ) ( 0 0 1 ) ( 1 0 0 ) WALL3_4 0 0 0 1 1
+( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 64 65 64 ) ( 65 64 64 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 65 64 64 ) ( 64 64 65 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 64 64 65 ) ( 64 65 64 ) WALL3_4 0 0 0 1 1
+}
+"message"
+}
+)";
+
+      auto reader = WorldReader{data, mdl::MapFormat::Standard, {}};
+      CHECK(
+        reader.read(worldBounds, status, taskManager)
+        == WorldResult{
+          Error{"At line 13, column 1: Expected string, but got '}' (raw data: '}')"}});
+    }
+
+    SECTION("Missing closing brace")
+    {
+      const auto data = R"(
+{
+{
+( 0 0 0 ) ( 0 1 0 ) ( 0 0 1 ) WALL3_4 0 0 0 1 1
+( 0 0 0 ) ( 0 0 1 ) ( 1 0 0 ) WALL3_4 0 0 0 1 1
+( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 64 65 64 ) ( 65 64 64 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 65 64 64 ) ( 64 64 65 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 64 64 65 ) ( 64 65 64 ) WALL3_4 0 0 0 1 1
+}
+"classname" "worldspawn"
+)";
+
+      auto reader = WorldReader{data, mdl::MapFormat::Standard, {}};
+      CHECK(
+        reader.read(worldBounds, status, taskManager)
+        == WorldResult{
+          Error{"At line 12, column 1: Expected string, '{', or '}', but got end of file "
+                "(raw data: '')"}});
+    }
+
+    SECTION("Unexpected token")
+    {
+      const auto data = R"(
+{
+{
+( 0 0 0 ) ( 0 1 0 ) ( 0 0 1 ) WALL3_4 0 0 0 1 1
+( 0 0 0 ) ( 0 0 1 ) ( 1 0 0 ) WALL3_4 0 0 0 1 1
+( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 64 65 64 ) ( 65 64 64 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 65 64 64 ) ( 64 64 65 ) WALL3_4 0 0 0 1 1
+( 64 64 64 ) ( 64 64 65 ) ( 64 65 64 ) WALL3_4 0 0 0 1 1
+}
+( 0 0 0 )
+}
+)";
+
+      auto reader = WorldReader{data, mdl::MapFormat::Standard, {}};
+      CHECK(
+        reader.read(worldBounds, status, taskManager)
+        == WorldResult{
+          Error{"At line 11, column 1: Expected string, '{', or '}', but got '(' "
+                "(raw data: '(')"}});
+    }
+  }
+
   SECTION("Multiple classnames")
   {
     // See https://github.com/TrenchBroom/TrenchBroom/issues/1485
@@ -1376,6 +1592,37 @@ common/caulk
     CHECK(worldNode->entity().hasProperty(mdl::EntityPropertyKeys::Classname));
     CHECK(worldNode->entity().hasProperty("path"));
     CHECK(*worldNode->entity().property("path") == "c:\\a\\b\\c\\");
+  }
+
+  SECTION("Property with trailing backslash before line ending")
+  {
+    // https://github.com/TrenchBroom/TrenchBroom/issues/5584
+    const auto eol = GENERATE(as<std::string>{}, "\n", "\r\n", "\r");
+    const auto followingProperty = GENERATE(false, true);
+    CAPTURE(eol, followingProperty);
+
+    auto data = "{" + eol;
+    data += R"("classname" "worldspawn")" + eol;
+    data += R"("path" "c:\a\b\c\")" + eol;
+    if (followingProperty)
+    {
+      data += R"("message" "Hello")" + eol;
+    }
+    data += "}" + eol;
+
+    auto reader = WorldReader{data, mdl::MapFormat::Standard, {}};
+
+    auto worldResult = reader.read(worldBounds, status, taskManager);
+    REQUIRE(worldResult);
+
+    const auto& entity = worldResult.value()->entity();
+    REQUIRE(entity.hasProperty("path"));
+    CHECK(*entity.property("path") == R"(c:\a\b\c\)");
+    if (followingProperty)
+    {
+      REQUIRE(entity.hasProperty("message"));
+      CHECK(*entity.property("message") == "Hello");
+    }
   }
 
   SECTION("Property with escaped path and trailing backslash")
@@ -1462,11 +1709,11 @@ common/caulk
     REQUIRE(worldNode != nullptr);
     REQUIRE(1u == worldNode->childCount());
 
-    auto* layerNode = dynamic_cast<mdl::LayerNode*>(worldNode->children().at(0));
+    auto* layerNode = dynamic_cast<mdl::LayerNode*>(worldNode->children()[0]);
     REQUIRE(layerNode != nullptr);
     REQUIRE(1u == layerNode->childCount());
 
-    auto* brushNode = dynamic_cast<mdl::BrushNode*>(layerNode->children().at(0));
+    auto* brushNode = dynamic_cast<mdl::BrushNode*>(layerNode->children()[0]);
     REQUIRE(brushNode != nullptr);
 
     CHECK(brushNode->logicalBounds() == vm::bbox3d{{-512, -512, -64}, {512, 512, 0}});

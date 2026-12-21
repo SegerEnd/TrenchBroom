@@ -22,13 +22,16 @@
 #include "mdl/BrushFace.h"
 #include "mdl/BrushGeometry.h"
 #include "mdl/MapFormat.h"
-#include "mdl/Polyhedron.h"
 #include "mdl/Polyhedron_Matcher.h"
 #include "mdl/UvCoordSystem.h"
 
 #include "kd/contracts.h"
+#include "kd/flat_map.h"
+#include "kd/flat_set.h"
+#include "kd/optional_utils.h"
 #include "kd/range_utils.h"
 #include "kd/ranges/concat_view.h"
+#include "kd/ranges/contains.h"
 #include "kd/ranges/to.h"
 #include "kd/reflection_impl.h"
 #include "kd/result.h"
@@ -44,7 +47,6 @@
 #include <algorithm>
 #include <iterator>
 #include <ranges>
-#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -99,6 +101,22 @@ const BrushFace* findBestMatchingFace(
   });
 }
 
+/**
+ * Returns whether a vertex edit left a face on its old plane: the face still points the
+ * same way, and each of its new vertices lies on the old plane or is one of its old
+ * vertices.
+ */
+bool isPlaneUnchanged(
+  const BrushFaceGeometry& oldGeometry, const BrushFaceGeometry& newGeometry)
+{
+  const auto& oldPlane = oldGeometry.plane();
+  return vm::dot(newGeometry.plane().normal, oldPlane.normal) > 0.0
+         && std::ranges::all_of(newGeometry.vertexPositions(), [&](const auto& position) {
+              return oldPlane.point_status(position) == vm::plane_status::inside
+                     || oldGeometry.hasVertexPosition(position);
+            });
+}
+
 BrushGeometry removeVerticesFromGeometry(
   const BrushGeometry& geometry, const std::vector<vm::vec3d>& vertexPositions)
 {
@@ -108,7 +126,7 @@ BrushGeometry removeVerticesFromGeometry(
   for (const auto* vertex : geometry.vertices())
   {
     const auto& position = vertex->position();
-    if (!kdl::vec_contains(vertexPositions, position))
+    if (!kdl::ranges::contains(vertexPositions, position))
     {
       points.push_back(position);
     }
@@ -336,7 +354,7 @@ void Brush::cloneFaceAttributesFrom(const Brush& brush)
     {
       const auto& source = brush.face(*sourceIndex);
       destination.setMaterialName(source.materialName());
-      destination.setUvAttributes(source.uvAttributes());
+      destination.setUvAttributes(source.uvAttributes()) | kdl::ignore();
       destination.setSurfaceAttributes(source.surfaceAttributes());
 
       if (auto snapshot = source.takeUvCoordSystemSnapshot())
@@ -364,7 +382,7 @@ void Brush::cloneFaceAttributesFrom(const std::vector<const Brush*>& brushes)
     if (const auto* bestMatch = findBestMatchingFace(face, candidates))
     {
       face.setMaterialName(bestMatch->materialName());
-      face.setUvAttributes(bestMatch->uvAttributes());
+      face.setUvAttributes(bestMatch->uvAttributes()) | kdl::ignore();
       face.setSurfaceAttributes(bestMatch->surfaceAttributes());
 
       if (auto snapshot = bestMatch->takeUvCoordSystemSnapshot())
@@ -385,7 +403,7 @@ void Brush::cloneInvertedFaceAttributesFrom(const Brush& brush)
       const auto& source = brush.face(*sourceIndex);
       // Todo: invert the face attributes?
       destination.setMaterialName(source.materialName());
-      destination.setUvAttributes(source.uvAttributes());
+      destination.setUvAttributes(source.uvAttributes()) | kdl::ignore();
       destination.setSurfaceAttributes(source.surfaceAttributes());
 
       if (auto snapshot = source.takeUvCoordSystemSnapshot())
@@ -630,7 +648,14 @@ Result<void> Brush::addVertex(const vm::bbox3d& worldBounds, const vm::vec3d& po
     | kdl::ranges::to<std::vector>()};
 
   const auto matcher = PolyhedronMatcher<BrushGeometry>{*m_geometry, newGeometry};
-  return updateFacesFromGeometry(worldBounds, matcher, newGeometry);
+  return updateFacesFromGeometry(worldBounds, matcher, newGeometry)
+         | kdl::and_then([&]() -> Result<void> {
+             if (!hasVertex(position, CloseVertexEpsilon))
+             {
+               return Error{"Brush does not contain the added vertex"};
+             }
+             return kdl::void_success;
+           });
 }
 
 bool Brush::canRemoveVertices(
@@ -671,7 +696,7 @@ Result<void> Brush::snapVertices(
 
   const auto newGeometry = snappedGeometry(*m_geometry, snapToF);
 
-  auto vertexMapping = std::map<vm::vec3d, vm::vec3d>{};
+  auto vertexMapping = kdl::flat_map<vm::vec3d, vm::vec3d>{};
   for (const auto* vertex : m_geometry->vertices())
   {
     const auto& origin = vertex->position();
@@ -840,7 +865,7 @@ Brush::CanTransformVerticesResult Brush::doCanTransformVertices(
   }
 
   const auto vertexSet =
-    std::set<vm::vec3d>{std::begin(vertexPositions), std::end(vertexPositions)};
+    kdl::flat_set<vm::vec3d>{std::begin(vertexPositions), std::end(vertexPositions)};
 
   auto remainingPoints = std::vector<vm::vec3d>{};
   remainingPoints.reserve(vertexCount());
@@ -971,7 +996,7 @@ Result<void> Brush::doTransformVertices(
   for (const auto* vertex : m_geometry->vertices())
   {
     const auto& position = vertex->position();
-    if (kdl::vec_contains(vertexPositions, position))
+    if (kdl::ranges::contains(vertexPositions, position))
     {
       newVertices.push_back(transform * position);
     }
@@ -983,11 +1008,11 @@ Result<void> Brush::doTransformVertices(
 
   auto newGeometry = BrushGeometry{newVertices};
 
-  auto vertexMapping = std::map<vm::vec3d, vm::vec3d>{};
+  auto vertexMapping = kdl::flat_map<vm::vec3d, vm::vec3d>{};
   for (auto* oldVertex : m_geometry->vertices())
   {
     const auto& oldPosition = oldVertex->position();
-    const auto transformed = kdl::vec_contains(vertexPositions, oldPosition);
+    const auto transformed = kdl::ranges::contains(vertexPositions, oldPosition);
     const auto newPosition = transformed ? transform * oldPosition : oldPosition;
     const auto* newVertex =
       newGeometry.findClosestVertex(newPosition, CloseVertexEpsilon);
@@ -1088,7 +1113,7 @@ void Brush::applyUvLock(
     auto leftClone = BrushFace{leftFace};
     leftClone.transform(*M, true) | kdl::transform([&]() {
       const auto snapshot = leftClone.takeUvCoordSystemSnapshot();
-      rightFace.setUvAttributes(leftClone.uvAttributes());
+      rightFace.setUvAttributes(leftClone.uvAttributes()) | kdl::ignore();
       rightFace.setSurfaceAttributes(leftClone.surfaceAttributes());
       if (snapshot)
       {
@@ -1121,7 +1146,14 @@ Result<void> Brush::updateFacesFromGeometry(
       auto& rightFace = newFaces.emplace_back(leftFace);
 
       rightFace.setGeometry(right);
-      rightFace.updatePointsFromVertices() | kdl::transform([&]() {
+
+      // If the face's plane is unchanged, keep its plane points. UV lock still applies
+      // because vertices may have moved within the plane.
+      auto pointsUpdated = isPlaneUnchanged(*left, *right)
+                             ? Result<void>{kdl::void_success}
+                             : rightFace.updatePointsFromVertices();
+
+      std::move(pointsUpdated) | kdl::transform([&]() {
         if (uvLock)
         {
           applyUvLock(matcher, leftFace, rightFace);
@@ -1129,7 +1161,7 @@ Result<void> Brush::updateFacesFromGeometry(
       }) | kdl::transform_error([&](auto e) {
         if (!error)
         {
-          error = e;
+          error = std::move(e);
         }
       });
     }
@@ -1244,19 +1276,33 @@ Result<Brush> Brush::createBrush(
   const BrushGeometry& geometry,
   const std::vector<const Brush*>& subtrahends) const
 {
-  return geometry.faces() | std::views::transform([&](const auto* face) {
-           const auto* h1 = face->boundary().front();
-           const auto* h0 = h1->next();
-           const auto* h2 = h0->next();
+  const auto sourceBrushes = kdl::views::concat(std::views::single(this), subtrahends)
+                             | kdl::ranges::to<std::vector>();
 
-           const auto& p0 = h0->origin()->position();
-           const auto& p1 = h1->origin()->position();
-           const auto& p2 = h2->origin()->position();
+  const auto planePoints = [&](const auto* face) {
+    if (const auto points = findPointsOnPlane(face->plane(), sourceBrushes))
+    {
+      return *points;
+    }
+
+    const auto* h1 = face->boundary().front();
+    const auto* h0 = h1->next();
+    const auto* h2 = h0->next();
+
+    return BrushFace::Points{
+      h0->origin()->position(),
+      h1->origin()->position(),
+      h2->origin()->position(),
+    };
+  };
+
+  return geometry.faces() | std::views::transform([&](const auto* face) {
+           const auto points = planePoints(face);
 
            return BrushFace::create(
-             p0,
-             p1,
-             p2,
+             points[0],
+             points[1],
+             points[2],
              defaultMaterialName,
              UvAttributes{},
              SurfaceAttributes{},
@@ -1276,24 +1322,20 @@ Result<Brush> Brush::createBrush(
            });
 }
 
-Brush Brush::convertToParaxial() const
+Result<Brush> Brush::convertToParaxial() const
 {
   auto result = Brush{*this};
-  for (auto& face : result.m_faces)
-  {
-    face.convertToParaxial();
-  }
-  return result;
+  return result.m_faces
+         | std::views::transform([](auto& face) { return face.convertToParaxial(); })
+         | kdl::fold | kdl::transform([&]() { return std::move(result); });
 }
 
-Brush Brush::convertToParallel() const
+Result<Brush> Brush::convertToParallel() const
 {
   auto result = Brush{*this};
-  for (auto& face : result.m_faces)
-  {
-    face.convertToParallel();
-  }
-  return result;
+  return result.m_faces
+         | std::views::transform([](auto& face) { return face.convertToParallel(); })
+         | kdl::fold | kdl::transform([&]() { return std::move(result); });
 }
 
 bool Brush::checkFaceLinks() const
@@ -1304,8 +1346,7 @@ bool Brush::checkFaceLinks() const
   }
 
   const auto findFaceGeometry = [&](const BrushFaceGeometry* g) {
-    return std::ranges::any_of(
-      m_geometry->faces(), [&](const auto* fg) { return fg == g; });
+    return kdl::ranges::contains(m_geometry->faces(), g);
   };
 
   for (const auto* faceGeometry : m_geometry->faces())
@@ -1323,7 +1364,7 @@ bool Brush::checkFaceLinks() const
     }
   }
 
-  auto faceGeometries = std::set<const BrushFaceGeometry*>{};
+  auto faceGeometries = kdl::flat_set<const BrushFaceGeometry*>{};
   for (const auto& face : m_faces)
   {
     const auto* faceGeometry = face.geometry();
@@ -1367,6 +1408,29 @@ bool operator==(const Brush& lhs, const Brush& rhs)
 bool operator!=(const Brush& lhs, const Brush& rhs)
 {
   return !(lhs == rhs);
+}
+
+std::optional<std::array<vm::vec3d, 3>> findPointsOnPlane(
+  const vm::plane3d& plane, const std::vector<const Brush*>& brushes)
+{
+  const auto findPoints = [&](const auto& p) -> std::optional<std::array<vm::vec3d, 3>> {
+    for (const auto* brush : brushes)
+    {
+      if (const auto faceIndex = brush->findFace(p))
+      {
+        return brush->face(*faceIndex).points();
+      }
+    }
+
+    return std::nullopt;
+  };
+
+  return findPoints(plane) | kdl::optional_or_else([&]() {
+           return findPoints(plane.flip())
+                  | kdl::optional_transform([](const auto& points) {
+                      return BrushFace::Points{points[0], points[2], points[1]};
+                    });
+         });
 }
 
 } // namespace tb::mdl

@@ -28,9 +28,10 @@
 
 #include "base/PreferenceManager.h"
 #include "gl/Material.h"
-#include "gl/MaterialManager.h"
+#include "mdl/AssetManager.h"
 #include "mdl/GameInfo.h"
 #include "mdl/Map.h"
+#include "mdl/MaterialManager.h"
 #include "prefs/Preferences.h"
 #include "ui/MapDocument.h"
 #include "ui/MaterialBrowserView.h"
@@ -185,6 +186,7 @@ void MaterialBrowser::connectObservers()
 {
   m_notifierConnection += m_document.documentWasLoadedNotifier.connect([&] { reload(); });
   m_notifierConnection += m_document.documentDidChangeNotifier.connect([&] { reload(); });
+  m_notifierConnection += m_document.assetsDidChangeNotifier.connect([&] { reload(); });
   m_notifierConnection += m_document.currentMaterialNameDidChangeNotifier.connect(
     [&] { updateSelectedMaterial(); });
 
@@ -219,7 +221,7 @@ void MaterialBrowser::updateSelectedMaterial()
   auto& map = m_document.map();
 
   const auto& materialName = map.currentMaterialName();
-  const auto* material = map.materialManager().material(materialName);
+  const auto* material = map.assetManager().materialManager().material(materialName);
   m_view->setSelectedMaterial(material);
 }
 

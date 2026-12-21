@@ -20,19 +20,19 @@
 #include "render/MapRenderer.h"
 
 #include "base/PreferenceManager.h"
-#include "gl/MaterialManager.h"
 #include "gl/ResourceId.h"
 #include "gl/ResourceManager.h"
+#include "mdl/AssetManager.h"
 #include "mdl/Brush.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
 #include "mdl/EditorContext.h"
 #include "mdl/EntityModelManager.h"
 #include "mdl/EntityNode.h"
-#include "mdl/GameInfo.h"
 #include "mdl/GroupNode.h"
 #include "mdl/LayerNode.h"
 #include "mdl/Map.h"
+#include "mdl/MaterialManager.h"
 #include "mdl/Node.h"
 #include "mdl/NodeQueries.h"
 #include "mdl/PatchNode.h"
@@ -164,7 +164,7 @@ std::unique_ptr<ObjectRenderer> createDefaultRenderer(mdl::Map& map)
 {
   return std::make_unique<ObjectRenderer>(
     map.logger(),
-    map.entityModelManager(),
+    map.assetManager().entityModelManager(),
     map.editorContext(),
     UnselectedBrushRendererFilter{map.editorContext()});
 }
@@ -173,7 +173,7 @@ std::unique_ptr<ObjectRenderer> createSelectionRenderer(mdl::Map& map)
 {
   return std::make_unique<ObjectRenderer>(
     map.logger(),
-    map.entityModelManager(),
+    map.assetManager().entityModelManager(),
     map.editorContext(),
     SelectedBrushRendererFilter{map.editorContext()});
 }
@@ -182,7 +182,7 @@ std::unique_ptr<ObjectRenderer> createLockRenderer(mdl::Map& map)
 {
   return std::make_unique<ObjectRenderer>(
     map.logger(),
-    map.entityModelManager(),
+    map.assetManager().entityModelManager(),
     map.editorContext(),
     LockedBrushRendererFilter{map.editorContext()});
 }
@@ -262,7 +262,7 @@ class SetupGL : public Renderable
 
 void MapRenderer::setupGL(RenderBatch& renderBatch)
 {
-  renderBatch.addOneShot(new SetupGL{});
+  renderBatch.addOneShot(std::make_unique<SetupGL>());
 }
 
 void MapRenderer::renderDefaultOpaque(
@@ -664,12 +664,10 @@ void MapRenderer::connectObservers()
     m_map.groupWasClosedNotifier.connect(this, &MapRenderer::groupWasClosed);
   m_notifierConnection +=
     m_map.selectionDidChangeNotifier.connect(this, &MapRenderer::selectionDidChange);
-  m_notifierConnection += m_map.materialCollectionsWillChangeNotifier.connect(
-    this, &MapRenderer::materialCollectionsWillChange);
-  m_notifierConnection += m_map.entityDefinitionsDidChangeNotifier.connect(
-    this, &MapRenderer::entityDefinitionsDidChange);
   m_notifierConnection +=
-    m_map.modsDidChangeNotifier.connect(this, &MapRenderer::modsDidChange);
+    m_map.assetsWillChangeNotifier.connect(this, &MapRenderer::assetsWillChange);
+  m_notifierConnection +=
+    m_map.assetsDidChangeNotifier.connect(this, &MapRenderer::assetsDidChange);
   m_notifierConnection += m_map.editorContextDidChangeNotifier.connect(
     this, &MapRenderer::editorContextDidChange);
 
@@ -766,11 +764,11 @@ void MapRenderer::selectionDidChange(const mdl::SelectionChange& selectionChange
 {
   for (const auto& face : selectionChange.deselectedBrushFaces)
   {
-    updateAndInvalidateNode(*face.node());
+    updateAndInvalidateNode(face.node());
   }
   for (const auto& face : selectionChange.selectedBrushFaces)
   {
-    updateAndInvalidateNode(*face.node());
+    updateAndInvalidateNode(face.node());
   }
   // These need to be recursive otherwise selecting a Group doesn't render the contents
   // selected
@@ -789,7 +787,7 @@ void MapRenderer::selectionDidChange(const mdl::SelectionChange& selectionChange
 
 void MapRenderer::resourcesWereProcessed(const std::vector<gl::ResourceId>& resourceIds)
 {
-  const auto& materialManager = m_map.materialManager();
+  const auto& materialManager = m_map.assetManager().materialManager();
   const auto materials = materialManager.findMaterialsByTextureResourceId(resourceIds);
 
   m_defaultRenderer->invalidateMaterials(materials);
@@ -797,7 +795,7 @@ void MapRenderer::resourcesWereProcessed(const std::vector<gl::ResourceId>& reso
   m_lockedRenderer->invalidateMaterials(materials);
   m_entityDecalRenderer->invalidateMaterials(materials);
 
-  const auto& entityModelManager = m_map.entityModelManager();
+  const auto& entityModelManager = m_map.assetManager().entityModelManager();
   const auto entityModels =
     entityModelManager.findEntityModelsByTextureResourceId(resourceIds);
   m_defaultRenderer->invalidateEntityModels(entityModels);
@@ -805,22 +803,16 @@ void MapRenderer::resourcesWereProcessed(const std::vector<gl::ResourceId>& reso
   m_lockedRenderer->invalidateEntityModels(entityModels);
 }
 
-void MapRenderer::materialCollectionsWillChange()
+void MapRenderer::assetsWillChange()
 {
   invalidateRenderers(Renderer::All);
 }
 
-void MapRenderer::entityDefinitionsDidChange()
+void MapRenderer::assetsDidChange()
 {
   reloadEntityModels();
   invalidateRenderers(Renderer::All);
-  invalidateEntityLinkRenderer();
-}
-
-void MapRenderer::modsDidChange()
-{
-  reloadEntityModels();
-  invalidateRenderers(Renderer::All);
+  invalidateEntityDecalRenderer();
   invalidateEntityLinkRenderer();
 }
 
@@ -834,14 +826,6 @@ void MapRenderer::editorContextDidChange()
 void MapRenderer::preferenceDidChange(const std::filesystem::path& path)
 {
   setupRenderers();
-
-  if (path == m_map.gameInfo().gamePathPreference.path)
-  {
-    reloadEntityModels();
-    invalidateRenderers(Renderer::All);
-    invalidateEntityLinkRenderer();
-    invalidateGroupLinkRenderer();
-  }
 
   if (kdl::path_has_prefix(path, "Map view"))
   {

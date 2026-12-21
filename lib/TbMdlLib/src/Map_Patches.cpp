@@ -32,6 +32,7 @@
 #include "mdl/Selection.h"
 #include "mdl/Transaction.h"
 
+#include "kd/flat_set.h"
 #include "kd/overload.h"
 #include "kd/ranges/to.h"
 #include "kd/string_format.h"
@@ -53,21 +54,16 @@ void convertSelectionToPatches(
       return createPatch(faceHandle.face(), pointRowCount, pointColumnCount);
     })
     | std::views::join | std::views::transform([](auto patch) {
-        return static_cast<Node*>(
-          std::make_unique<PatchNode>(std::move(patch)).release());
+        return std::make_unique<PatchNode>(std::move(patch));
       })
-    | kdl::ranges::to<std::vector>();
+    | kdl::ranges::to<std::vector<std::unique_ptr<Node>>>();
 
-  auto nodesToRemove = selection.allBrushFaces()
-                       | std::views::transform([](const auto& faceHandle) {
-                           return static_cast<Node*>(faceHandle.node());
-                         })
-                       | kdl::ranges::to<std::vector>();
+  auto nodesToRemove = kdl::vec_static_cast<Node*>(toNodes(selection.allBrushFaces()));
   kdl::vec_sort_and_remove_duplicates(nodesToRemove);
 
   auto transaction = Transaction{map, "Convert Selection to Patches"};
 
-  auto addedNodes = addNodes(map, {{&parentForNodes(map), patchNodes}});
+  auto addedNodes = addNodes(map, parentForNodes(map), std::move(patchNodes));
   deselectAll(map);
   removeNodes(map, nodesToRemove);
   selectNodes(map, addedNodes);
@@ -127,7 +123,7 @@ bool transformControlPoints(
   const vm::mat4x4d& transform)
 {
   const auto controlPointPositionSet =
-    std::set<vm::vec3d>{controlPointPositions.begin(), controlPointPositions.end()};
+    kdl::flat_set<vm::vec3d>{controlPointPositions.begin(), controlPointPositions.end()};
 
   auto newNodes = applyToNodeContents(
     map.selection().patches,

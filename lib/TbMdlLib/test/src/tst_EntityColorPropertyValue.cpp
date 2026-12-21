@@ -31,11 +31,11 @@ TEST_CASE("parseEntityColorPropertyValue without a declared range")
   using Bytes = std::optional<std::tuple<int, int, int>>;
   const auto toBytes = [](const std::string& value) -> Bytes {
     return parseEntityColorPropertyValue(value) | kdl::transform([](const auto& parsed) {
-             const auto rgb = parsed.color.to<RgbB>();
+             const auto rgb = parsed.color.template to<RgbB>();
              return Bytes{std::tuple{
-               int(rgb.get<ColorChannel::r>()),
-               int(rgb.get<ColorChannel::g>()),
-               int(rgb.get<ColorChannel::b>())}};
+               int(rgb.template get<ColorChannel::r>()),
+               int(rgb.template get<ColorChannel::g>()),
+               int(rgb.template get<ColorChannel::b>())}};
            })
            | kdl::value_or(std::nullopt);
   };

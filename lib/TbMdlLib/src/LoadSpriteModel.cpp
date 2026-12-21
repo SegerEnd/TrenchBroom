@@ -19,11 +19,13 @@
 
 #include "mdl/LoadSpriteModel.h"
 
+#include "base/Logger.h"
 #include "base/Macros.h"
 #include "fs/ReaderException.h"
 #include "gl/IndexRangeMap.h"
 #include "gl/IndexRangeMapBuilder.h"
 #include "gl/Material.h"
+#include "mdl/MaterialUtils.h"
 #include "mdl/Palette.h"
 
 #include "kd/path_utils.h"
@@ -36,23 +38,32 @@ namespace
 
 struct SprPicture
 {
-  gl::Material material;
+  Result<gl::Material> material;
   int x;
   int y;
   size_t width;
   size_t height;
 };
 
-SprPicture parsePicture(fs::Reader& reader, const Palette& palette)
+SprPicture parsePicture(
+  fs::Reader& reader,
+  const std::optional<Palette>& palette,
+  const img::ImageAlphaDomain alphaDomain)
 {
   const auto xOffset = reader.readInt<int32_t>();
   const auto yOffset = reader.readInt<int32_t>();
   const auto width = reader.readSize<int32_t>();
   const auto height = reader.readSize<int32_t>();
 
+  if (!palette)
+  {
+    reader.seekForward(width * height);
+    return SprPicture{Error{"Missing palette"}, xOffset, yOffset, width, height};
+  }
+
   auto rgbaImage = gl::TextureBuffer{4 * width * height};
   auto averageColor = Color{RgbaF{}};
-  palette.indexedToRgba(
+  palette->indexedToRgba(
     reader,
     width * height,
     rgbaImage,
@@ -60,13 +71,8 @@ SprPicture parsePicture(fs::Reader& reader, const Palette& palette)
     averageColor);
 
   auto texture = gl::Texture{
-    width,
-    height,
-    averageColor,
-    GL_RGBA,
-    gl::TextureMask::On,
-    gl::NoEmbeddedDefaults{},
-    std::move(rgbaImage)};
+    width, height, averageColor, GL_RGBA, gl::NoEmbeddedDefaults{}, std::move(rgbaImage)};
+  texture.setAlphaDomain(alphaDomain);
   auto textureResource = createTextureResource(std::move(texture));
 
   auto material = gl::Material{"", std::move(textureResource)};
@@ -84,19 +90,29 @@ void skipPicture(fs::Reader& reader)
   reader.seekForward(width * height);
 }
 
-SprPicture parsePictureFrame(fs::Reader& reader, const Palette& palette)
+SprPicture parsePictureFrame(
+  fs::Reader& reader,
+  const std::optional<Palette>& palette,
+  const img::ImageAlphaDomain alphaDomain,
+  const fs::FileSystem& fs,
+  Logger& logger)
 {
   const auto group = reader.readInt<int32_t>();
   if (group == 0)
   { // single picture frame
-    return parsePicture(reader, palette);
+    return parsePicture(reader, palette, alphaDomain);
   }
 
   // multiple picture frame
   const auto pictureCount = reader.readSize<int32_t>();
   reader.seekForward(pictureCount * sizeof(float));
 
-  auto picture = parsePicture(reader, palette);
+  if (pictureCount == 0)
+  {
+    return SprPicture{loadDefaultMaterial(fs, "", logger), 0, 0, 0, 0};
+  }
+
+  auto picture = parsePicture(reader, palette, alphaDomain);
   for (size_t i = 0; i < pictureCount - 1; ++i)
   {
     skipPicture(reader);
@@ -196,11 +212,11 @@ std::vector<unsigned char> processGoldsourcePalette(
   return processed;
 }
 
-Result<Palette> parseEmbeddedPalette(
+Result<std::optional<Palette>> parseEmbeddedPalette(
   fs::Reader& reader,
   const RenderMode renderMode,
   const int version,
-  const Palette& defaultPalette)
+  const std::optional<Palette>& defaultPalette)
 {
   if (version != 2)
   {
@@ -216,7 +232,36 @@ Result<Palette> parseEmbeddedPalette(
   auto data = std::vector<unsigned char>(paletteSize * 3);
   reader.read(data.data(), data.size());
   data = processGoldsourcePalette(renderMode, data);
-  return makePalette(data, PaletteColorFormat::Rgba);
+  return makePalette(data, PaletteColorFormat::Rgba)
+         | kdl::transform([](auto palette) { return std::optional{std::move(palette)}; });
+}
+
+/**
+ * Classifies the alpha channel that indexedToRgba() will produce for a sprite's pictures,
+ * given the SPR version and (for version 2) render mode. Quake1 sprites (version 1)
+ * always use Index255Transparent against the external palette, which is strictly binary.
+ * Half-Life sprites (version 2) bake their alpha into the embedded palette itself via
+ * processGoldsourcePalette(): Normal is fully opaque, AlphaTest is strictly binary, and
+ * Additive/IndexAlpha are graduated (R+G+B)/3.
+ */
+img::ImageAlphaDomain spriteAlphaDomain(const int version, const RenderMode renderMode)
+{
+  if (version != 2)
+  {
+    return img::ImageAlphaDomain::Binary;
+  }
+
+  switch (renderMode)
+  {
+  case RenderMode::Normal:
+    return img::ImageAlphaDomain::Opaque;
+  case RenderMode::Additive:
+  case RenderMode::IndexAlpha:
+    return img::ImageAlphaDomain::Graduated;
+  case RenderMode::AlphaTest:
+    return img::ImageAlphaDomain::Binary;
+    switchDefault();
+  }
 }
 
 auto makeTris(
@@ -309,7 +354,11 @@ bool canLoadSpriteModel(const std::filesystem::path& path, fs::Reader reader)
 }
 
 Result<EntityModelData> loadSpriteModel(
-  const std::string& name, fs::Reader reader, const Palette& palette, Logger&)
+  const std::string& name,
+  fs::Reader reader,
+  const std::optional<Palette>& palette,
+  const fs::FileSystem& fs,
+  Logger& logger)
 {
   // see https://www.gamers.org/dEngine/quake/spec/quake-spec34/qkspec_6.htm#CSPRF
 
@@ -344,6 +393,8 @@ Result<EntityModelData> loadSpriteModel(
                    /* const auto beamLength = */ reader.readFloat<float>();
                    /* const auto synchtype = */ reader.readInt<int32_t>();
 
+                   const auto alphaDomain = spriteAlphaDomain(version, renderMode);
+
                    return parseEmbeddedPalette(reader, renderMode, version, palette)
                      .transform([&](auto embeddedPalette) {
                        auto data = EntityModelData{PitchType::Normal, orientationType};
@@ -354,8 +405,16 @@ Result<EntityModelData> loadSpriteModel(
 
                        for (size_t i = 0; i < frameCount; ++i)
                        {
-                         auto pictureFrame = parsePictureFrame(reader, embeddedPalette);
-                         materials.push_back(std::move(pictureFrame.material));
+                         auto pictureFrame = parsePictureFrame(
+                           reader, embeddedPalette, alphaDomain, fs, logger);
+                         materials.push_back(
+                           std::move(pictureFrame.material)
+                           | kdl::transform_error([&](const auto& e) {
+                               logger.error() << "Could not load frame " << i
+                                              << " of sprite '" << name << "': " << e.msg;
+                               return loadDefaultMaterial(fs, "", logger);
+                             })
+                           | kdl::value());
 
                          const auto w = static_cast<float>(pictureFrame.width);
                          const auto h = static_cast<float>(pictureFrame.height);

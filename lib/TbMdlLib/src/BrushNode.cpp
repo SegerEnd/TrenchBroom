@@ -299,12 +299,12 @@ double BrushNode::doGetProjectedArea(const vm::axis::type axis) const
   return result;
 }
 
-Node* BrushNode::doClone(const vm::bbox3d& /* worldBounds */) const
+std::unique_ptr<Node> BrushNode::doClone(const vm::bbox3d& /* worldBounds */) const
 {
   auto result = std::make_unique<BrushNode>(m_brush);
   cloneLinkId(*result);
   cloneAttributes(*result);
-  return result.release();
+  return result;
 }
 
 bool BrushNode::doCanAddChild(const Node&) const
@@ -352,7 +352,7 @@ void BrushNode::doPick(
       const auto [distance, faceIndex] = *hit;
       const auto hitPoint = vm::point_at_distance(ray, distance);
       pickResult.addHit(
-        Hit(BrushHitType, distance, hitPoint, BrushFaceHandle(this, faceIndex)));
+        Hit(BrushHitType, distance, hitPoint, BrushFaceHandle(*this, faceIndex)));
     }
   }
 }
@@ -389,12 +389,12 @@ Node* BrushNode::doGetContainer()
 
 LayerNode* BrushNode::doGetContainingLayer()
 {
-  return findContainingLayer(this);
+  return findContainingLayer(*this);
 }
 
 GroupNode* BrushNode::doGetContainingGroup()
 {
-  return findContainingGroup(this);
+  return findContainingGroup(*this);
 }
 
 void BrushNode::invalidateVertexCache()
