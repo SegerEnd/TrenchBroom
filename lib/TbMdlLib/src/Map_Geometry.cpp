@@ -66,27 +66,13 @@ namespace tb::mdl
 
 kdl_reflect_impl(TransformVerticesResult);
 
-bool transformSelection(
-  Map& map, const std::string& commandName, const vm::mat4x4d& transformation)
+Result<std::vector<std::pair<Node*, NodeContents>>> transformNodes(
+  Map& map, const std::vector<Node*>& nodes, const vm::mat4x4d& transformation)
 {
-  if (map.nodeHandles().anyHandleSelected<VertexHandle>())
-  {
-    const auto selectedVertexPositions =
-      VertexHandle::getPositions(map.nodeHandles().selectedHandles<VertexHandle>());
-    const auto isMoved = [&](const auto& position) {
-      return !vm::is_equal(transformation * position, position, vm::Cd::almost_zero());
-    };
-    if (!std::ranges::any_of(selectedVertexPositions, isMoved))
-    {
-      return true;
-    }
-    return transformVertices(map, selectedVertexPositions, transformation).success;
-  }
-
   auto nodesToTransform = std::vector<Node*>{};
   auto entitiesToTransform = std::unordered_map<EntityNodeBase*, size_t>{};
 
-  for (auto* node : map.selection().nodes)
+  for (auto* node : nodes)
   {
     node->accept(kdl::overload(
       [&](
@@ -170,7 +156,27 @@ bool transformSelection(
       }};
     });
 
-  const auto success = map.taskManager().run_tasks_and_wait(tasks) | kdl::fold
+  return map.taskManager().run_tasks_and_wait(tasks) | kdl::fold;
+}
+
+bool transformSelection(
+  Map& map, const std::string& commandName, const vm::mat4x4d& transformation)
+{
+  if (map.nodeHandles().anyHandleSelected<VertexHandle>())
+  {
+    const auto selectedVertexPositions =
+      VertexHandle::getPositions(map.nodeHandles().selectedHandles<VertexHandle>());
+    const auto isMoved = [&](const auto& position) {
+      return !vm::is_equal(transformation * position, position, vm::Cd::almost_zero());
+    };
+    if (!std::ranges::any_of(selectedVertexPositions, isMoved))
+    {
+      return true;
+    }
+    return transformVertices(map, selectedVertexPositions, transformation).success;
+  }
+
+  const auto success = transformNodes(map, map.selection().nodes, transformation)
                        | kdl::transform([&](auto nodesToUpdate) {
                            return updateNodeContents(
                              map,

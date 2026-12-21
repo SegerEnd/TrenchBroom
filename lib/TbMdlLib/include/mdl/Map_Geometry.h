@@ -19,6 +19,9 @@
 
 #pragma once
 
+#include "base/Result.h"
+#include "mdl/NodeContents.h"
+
 #include "kd/reflection_decl.h"
 
 #include "vm/bbox.h"
@@ -30,11 +33,20 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tb::mdl
 {
 class Map;
+class Node;
+
+/**
+ * Returns the contents that the given nodes and their children have after the given
+ * transformation, without changing the map.
+ */
+Result<std::vector<std::pair<Node*, NodeContents>>> transformNodes(
+  Map& map, const std::vector<Node*>& nodes, const vm::mat4x4d& transformation);
 
 bool transformSelection(
   Map& map, const std::string& commandName, const vm::mat4x4d& transformation);
