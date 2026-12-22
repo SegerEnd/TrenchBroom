@@ -45,6 +45,12 @@ public:
   virtual const std::filesystem::path& iconPath() const = 0;
   virtual Result<std::vector<mdl::Brush>> createBrushes(
     const vm::bbox3d& bounds, const DrawShapeToolParameters& parameters) const = 0;
+  /**
+   * Creates the brushes that replace the selected objects, whose bounds are given, when
+   * the parameters are applied to them. By default, the shape fills their bounds.
+   */
+  virtual Result<std::vector<mdl::Brush>> createBrushesForSelection(
+    const vm::bbox3d& bounds, const DrawShapeToolParameters& parameters) const;
   virtual void brushesWereCreated(DrawShapeToolParameters& parameters) const;
 };
 

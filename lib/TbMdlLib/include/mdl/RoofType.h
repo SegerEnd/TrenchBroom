@@ -40,6 +40,8 @@ enum class RoofType
   Barrel,
   /** A hip roof that is curved like a quarter circle on each side. */
   Dome,
+  /** A level roof, with a rim around it if it is hollow. */
+  Flat,
 };
 
 inline constexpr auto RoofTypes = std::array{
@@ -50,12 +52,14 @@ inline constexpr auto RoofTypes = std::array{
   RoofType::Mansard,
   RoofType::Barrel,
   RoofType::Dome,
+  RoofType::Flat,
 };
 
 /** Whether the roof rises from every side, so that its direction doesn't matter. */
 constexpr bool risesFromAllSides(const RoofType type)
 {
-  return type == RoofType::Hip || type == RoofType::Mansard || type == RoofType::Dome;
+  return type == RoofType::Hip || type == RoofType::Mansard || type == RoofType::Dome
+         || type == RoofType::Flat;
 }
 
 } // namespace tb::mdl

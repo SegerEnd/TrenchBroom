@@ -46,7 +46,7 @@ DrawShapeTool::DrawShapeTool(MapDocument& document)
     auto& map = m_document.map();
     if (const auto bounds = map.selectionBounds())
     {
-      update(*bounds);
+      update(m_extensionManager.createBrushesForSelection(*bounds));
       if (hasBrushes())
       {
         auto transaction = mdl::Transaction{map, "Apply shape parameters"};
@@ -60,7 +60,12 @@ DrawShapeTool::DrawShapeTool(MapDocument& document)
 
 void DrawShapeTool::update(const vm::bbox3d& bounds)
 {
-  m_extensionManager.createBrushes(bounds) | kdl::transform([&](auto brushes) {
+  update(m_extensionManager.createBrushes(bounds));
+}
+
+void DrawShapeTool::update(Result<std::vector<mdl::Brush>> result)
+{
+  std::move(result) | kdl::transform([&](auto brushes) {
     updateBrushes(
       brushes | std::views::transform([](auto brush) {
         return std::make_unique<mdl::BrushNode>(std::move(brush));

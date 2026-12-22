@@ -19,11 +19,17 @@
 
 #include "ui/DrawShapeToolExtensions.h"
 
+#include "base/PreferenceManager.h"
 #include "mdl/BrushBuilder.h"
 #include "mdl/GameConfig.h"
 #include "mdl/GameInfo.h"
 #include "mdl/Map.h"
+#include "mdl/Map_Brushes.h"
+#include "mdl/Map_Nodes.h"
+#include "mdl/Selection.h"
+#include "mdl/Transaction.h"
 #include "mdl/WorldNode.h"
+#include "prefs/Preferences.h"
 #include "ui/DrawShapeToolExtensionKind.h"
 #include "ui/DrawShapeToolParameters.h"
 #include "ui/MapDocument.h"
@@ -62,6 +68,44 @@ vm::vec3d stairDirectionToVector(const StairDirection direction)
 {
   const auto axis = vm::vec3d::axis(stairDirectionToAxis(direction));
   return isPositiveStairDirection(direction) ? axis : -axis;
+}
+
+mdl::RoofShape roofShape(const DrawShapeToolParameters& parameters)
+{
+  const auto type = parameters.roofType();
+  // a flat roof always has a thickness, because the slab is all there is
+  return {
+    .type = type,
+    .thickness = parameters.hollowRoof() || type == mdl::RoofType::Flat
+                   ? std::optional{parameters.thickness()}
+                   : std::nullopt,
+    .direction =
+      parameters.roofDirection() | kdl::optional_transform(stairDirectionToVector),
+    .overhang = parameters.roofOverhang(),
+    .pitch = parameters.roofPitch(),
+    .rim = parameters.roofRim(),
+  };
+}
+
+Result<std::vector<mdl::Brush>> createRoof(
+  const mdl::Map& map,
+  const vm::bbox3d& bounds,
+  const DrawShapeToolParameters& parameters,
+  const std::vector<std::vector<vm::vec2d>>& floorPlan,
+  const std::string& wallMaterialName)
+{
+  const auto builder = mdl::BrushBuilder{
+    map.worldNode().mapFormat(),
+    map.worldBounds(),
+    map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes,
+    map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes};
+
+  return builder.createRoof(
+    bounds,
+    roofShape(parameters),
+    floorPlan,
+    map.currentMaterialName(),
+    wallMaterialName);
 }
 
 std::unique_ptr<DrawShapeToolExtension> createExtension(
@@ -400,20 +444,22 @@ const std::filesystem::path& DrawShapeToolRoofExtension::iconPath() const
 Result<std::vector<mdl::Brush>> DrawShapeToolRoofExtension::createBrushes(
   const vm::bbox3d& bounds, const DrawShapeToolParameters& parameters) const
 {
-  auto& map = m_document.map();
+  const auto& map = m_document.map();
+  return createRoof(map, bounds, parameters, {}, map.currentMaterialName());
+}
 
-  const auto builder = mdl::BrushBuilder{
-    map.worldNode().mapFormat(),
-    map.worldBounds(),
-    map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes,
-    map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes};
-
-  return builder.createRoof(
+Result<std::vector<mdl::Brush>> DrawShapeToolRoofExtension::createBrushesForSelection(
+  const vm::bbox3d& bounds, const DrawShapeToolParameters& parameters) const
+{
+  // a roof that replaces a roof keeps its outline and the material of its walls, and one
+  // that replaces walls covers them
+  const auto& map = m_document.map();
+  return createRoof(
+    map,
     bounds,
-    parameters.roofType(),
-    parameters.hollowRoof() ? std::optional{parameters.thickness()} : std::nullopt,
-    parameters.roofDirection() | kdl::optional_transform(stairDirectionToVector),
-    map.currentMaterialName());
+    parameters,
+    mdl::computeSelectionOutlines(map),
+    mdl::selectionWallMaterialName(map));
 }
 
 DrawShapeToolRockExtension::DrawShapeToolRockExtension(MapDocument& document)
@@ -470,6 +516,52 @@ std::vector<std::unique_ptr<DrawShapeToolExtension>> createDrawShapeToolExtensio
            return createExtension(kind, document);
          })
          | kdl::ranges::to<std::vector>();
+}
+
+RoofAdder::RoofAdder(MapDocument& document, DrawShapeToolParameters& parameters)
+  : m_document{document}
+  , m_parameters{parameters}
+{
+  // the roofs are no longer the ones that were added once anything else happens
+  const auto forget = [&](const auto&...) { m_roofs.clear(); };
+  m_notifierConnection += m_document.documentDidChangeNotifier.connect(forget);
+  m_notifierConnection += m_document.selectionDidChangeNotifier.connect(forget);
+  m_notifierConnection += m_parameters.parametersDidChangeNotifier.connect([&]() {
+    if (!m_roofs.empty() && roofShape(m_parameters) != m_shape)
+    {
+      addRoof();
+    }
+  });
+}
+
+bool RoofAdder::addRoof()
+{
+  auto& map = m_document.map();
+  const auto isChanging = !m_roofs.empty();
+  auto plans = isChanging ? m_plans : mdl::computeRoofPlans(map);
+  const auto shape = roofShape(m_parameters);
+
+  auto transaction = mdl::Transaction{map, isChanging ? "Change Roof" : "Add Roof"};
+  if (isChanging)
+  {
+    mdl::removeSelectedNodes(map);
+  }
+  if (!mdl::addRoof(
+        map,
+        plans,
+        shape,
+        pref(Preferences::GroupBrushesCreatedByTools) ? std::optional{std::string{"Roof"}}
+                                                      : std::nullopt))
+  {
+    transaction.cancel();
+    return false;
+  }
+  transaction.commit();
+
+  m_plans = std::move(plans);
+  m_shape = shape;
+  m_roofs = map.selection().nodes;
+  return true;
 }
 
 } // namespace tb::ui

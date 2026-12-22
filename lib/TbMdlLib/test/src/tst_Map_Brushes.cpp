@@ -17,6 +17,7 @@
  along with TrenchBroom. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "mdl/BrushBuilder.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
@@ -26,23 +27,30 @@
 #include "mdl/Map.h"
 #include "mdl/MapFixture.h"
 #include "mdl/Map_Brushes.h"
+#include "mdl/Map_Geometry.h"
 #include "mdl/Map_Groups.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/Matchers.h"
+#include "mdl/RoofType.h"
 #include "mdl/TestFactory.h"
 #include "mdl/TestUtils.h"
 #include "mdl/UpdateBrushFaceAttributes.h"
 #include "mdl/UvAlignment.h"
 #include "mdl/UvCoordSystem.h"
 
+#include "kd/ranges/to.h"
 #include "kd/result.h"
 
 #include "vm/approx.h"
+#include "vm/bbox.h"
 
+#include <algorithm>
 #include <limits>
+#include <ranges>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace tb::mdl
 {
@@ -52,6 +60,36 @@ namespace
 auto& getFace(const BrushNode& brushNode, const size_t faceIndex)
 {
   return brushNode.brush().face(faceIndex);
+}
+
+Node* addBlock(
+  Map& map, const vm::vec3d& min, const vm::vec3d& max, const std::string& material)
+{
+  const auto builder = BrushBuilder{map.worldNode().mapFormat(), map.worldBounds()};
+  return addNode(
+    map,
+    parentForNodes(map),
+    std::make_unique<BrushNode>(
+      builder.createCuboid(vm::bbox3d{min, max}, material) | kdl::value()));
+}
+
+/** Adds the 16 units thick walls of a room. */
+std::vector<Node*> addWalls(
+  Map& map,
+  const vm::vec2d& min,
+  const vm::vec2d& max,
+  const double height = 128.0,
+  const std::string& material = "wall")
+{
+  const auto addWall = [&](const vm::vec2d& wallMin, const vm::vec2d& wallMax) {
+    return addBlock(map, {wallMin, 0}, {wallMax, height}, material);
+  };
+  return std::vector<Node*>{
+    addWall({min.x(), min.y()}, {max.x(), min.y() + 16}),
+    addWall({min.x(), max.y() - 16}, {max.x(), max.y()}),
+    addWall({min.x(), min.y() + 16}, {min.x() + 16, max.y() - 16}),
+    addWall({max.x() - 16, min.y() + 16}, {max.x(), max.y() - 16}),
+  };
 }
 
 } // namespace
@@ -97,6 +135,338 @@ TEST_CASE("Map_Brushes")
 
       CHECK(!createBrush(map, points));
       CHECK(map.selection().brushes.empty());
+    }
+  }
+
+  SECTION("computeRoofPlans")
+  {
+    auto& map = fixture.create();
+    const auto bounds = [](const auto& plan) {
+      return vm::bbox2d::merge_all(
+        plan.floorPlan.front().begin(), plan.floorPlan.front().end());
+    };
+
+    SECTION("Buildings with walls of different heights get roofs at their own heights")
+    {
+      auto walls = addWalls(map, {0, 0}, {256, 192});
+      const auto otherWalls = addWalls(map, {512, 0}, {640, 128}, 256.0);
+      walls.insert(walls.end(), otherWalls.begin(), otherWalls.end());
+      selectNodes(map, walls);
+
+      const auto plans = computeRoofPlans(map);
+      REQUIRE(plans.size() == 2);
+      CHECK(plans[0].z == 256.0);
+      CHECK(bounds(plans[0]) == vm::bbox2d{{512, 0}, {640, 128}});
+      CHECK(plans[1].z == 128.0);
+      CHECK(bounds(plans[1]) == vm::bbox2d{{0, 0}, {256, 192}});
+      CHECK(std::ranges::none_of(plans[1].fixedWalls, std::identity{}));
+    }
+
+    SECTION("The roof of a lower part stops at the walls of a higher part")
+    {
+      // the rooms share the wall at x = 240 to 256
+      auto walls = addWalls(map, {0, 0}, {256, 192}, 256.0, "brick");
+      const auto lowerWalls = addWalls(map, {240, 0}, {400, 192}, 128.0, "wood");
+      walls.insert(walls.end(), lowerWalls.begin(), lowerWalls.end());
+      selectNodes(map, walls);
+
+      const auto plans = computeRoofPlans(map);
+      REQUIRE(plans.size() == 2);
+      CHECK(plans[0].z == 256.0);
+      CHECK(bounds(plans[0]) == vm::bbox2d{{0, 0}, {256, 192}});
+      CHECK(plans[0].wallMaterialName == "brick");
+
+      CHECK(plans[1].z == 128.0);
+      CHECK(bounds(plans[1]) == vm::bbox2d{{256, 0}, {400, 192}});
+      CHECK(plans[1].wallMaterialName == "wood");
+      const auto& loop = plans[1].floorPlan.front();
+      for (size_t i = 0; i < loop.size(); ++i)
+      {
+        const auto isAtHigherPart =
+          loop[i].x() == 256.0 && loop[(i + 1) % loop.size()].x() == 256.0;
+        CHECK(plans[1].fixedWalls[i] == isAtHigherPart);
+      }
+    }
+
+    SECTION("A chimney gets no roof of its own")
+    {
+      auto walls = addWalls(map, {0, 0}, {256, 192});
+      walls.push_back(addBlock(map, {0, 0, 0}, {32, 32, 256}, "chimney"));
+      selectNodes(map, walls);
+
+      const auto plans = computeRoofPlans(map);
+      REQUIRE(plans.size() == 1);
+      CHECK(plans[0].z == 128.0);
+      CHECK(bounds(plans[0]) == vm::bbox2d{{0, 0}, {256, 192}});
+    }
+
+    SECTION("The roof doesn't rest on the floor that the walls stand on")
+    {
+      auto walls = addWalls(map, {0, 0}, {256, 192});
+      walls.push_back(addBlock(map, {-8, -8, -16}, {264, 200, 0}, "floor"));
+      selectNodes(map, walls);
+
+      const auto plans = computeRoofPlans(map);
+      REQUIRE(plans.size() == 1);
+      CHECK(plans[0].z == 128.0);
+      CHECK(bounds(plans[0]) == vm::bbox2d{{0, 0}, {256, 192}});
+    }
+
+    SECTION("A floor fills in a building whose doorway reaches the top of its walls")
+    {
+      auto walls = std::vector<Node*>{
+        addBlock(map, {0, 0, 0}, {96, 16, 128}, "wall"),
+        addBlock(map, {160, 0, 0}, {256, 16, 128}, "wall"),
+        addBlock(map, {0, 176, 0}, {256, 192, 128}, "wall"),
+        addBlock(map, {0, 16, 0}, {16, 176, 128}, "wall"),
+        addBlock(map, {240, 16, 0}, {256, 176, 128}, "wall"),
+        addBlock(map, {0, 0, -16}, {256, 192, 0}, "floor"),
+      };
+      selectNodes(map, walls);
+
+      const auto plans = computeRoofPlans(map);
+      REQUIRE(plans.size() == 1);
+      CHECK(plans[0].z == 128.0);
+      CHECK(plans[0].floorPlan.size() == 1);
+      CHECK(plans[0].floorPlan.front().size() == 4);
+      CHECK(bounds(plans[0]) == vm::bbox2d{{0, 0}, {256, 192}});
+    }
+
+    SECTION("Solid blocks of different heights get a roof each")
+    {
+      // a wall that only partly stands against a higher part keeps its eaves
+      const auto higherSide = GENERATE(256.0, 128.0);
+      CAPTURE(higherSide);
+
+      selectNodes(
+        map,
+        {addBlock(map, {0, 0, 0}, {256, 256, 128}, "wall"),
+         addBlock(map, {256, 0, 0}, {384, higherSide, 256}, "wall")});
+
+      const auto plans = computeRoofPlans(map);
+      REQUIRE(plans.size() == 2);
+      CHECK(plans[0].z == 256.0);
+      CHECK(bounds(plans[0]) == vm::bbox2d{{256, 0}, {384, higherSide}});
+      CHECK(plans[1].z == 128.0);
+      CHECK(bounds(plans[1]) == vm::bbox2d{{0, 0}, {256, 256}});
+      CHECK(
+        std::ranges::count(plans[1].fixedWalls, true) == (higherSide == 256.0 ? 1 : 0));
+    }
+  }
+
+  SECTION("addRoof")
+  {
+    auto& map = fixture.create();
+    const auto addWalls = [&](const vm::vec2d& min, const vm::vec2d& max) {
+      return mdl::addWalls(map, min, max);
+    };
+    const auto addRoofs =
+      [&](const RoofShape& shape, const std::optional<std::string>& groupName) {
+        return addRoof(map, computeRoofPlans(map), shape, groupName);
+      };
+    const auto selectionBounds = [&]() { return map.selectionBounds().value(); };
+
+    SECTION("Puts a roof on the walls of a room and selects it")
+    {
+      const auto walls = addWalls({0, 0}, {256, 192});
+      selectNodes(map, walls);
+
+      CHECK(
+        addRoofs({.type = RoofType::Hip, .thickness = 16.0, .pitch = 0.5}, std::nullopt));
+      CHECK(map.selection().brushes.size() == 4);
+      CHECK(
+        std::ranges::none_of(walls, [](const auto* wall) { return wall->selected(); }));
+      CHECK(selectionBounds() == vm::bbox3d{{0, 0, 128}, {256, 192, 128 + 16 + 48}});
+
+      map.undoCommand();
+      CHECK(map.selection().nodes == walls);
+    }
+
+    SECTION("Turned walls get a roof that covers their room")
+    {
+      // turning the walls leaves rounding errors in their corners
+      const auto walls = addWalls({0, 0}, {256, 192});
+      selectNodes(map, walls);
+      rotateSelection(map, {128, 96, 0}, vm::vec3d{0, 0, 1}, vm::to_radians(30.0));
+
+      CHECK(
+        addRoofs({.type = RoofType::Hip, .thickness = 16.0, .pitch = 0.5}, std::nullopt));
+      CHECK(map.selection().brushes.size() == 4);
+      CHECK(selectionBounds().max.z() == vm::approx{128.0 + 16.0 + 48.0});
+    }
+
+    SECTION("Every building gets its own roof")
+    {
+      auto walls = addWalls({0, 0}, {256, 192});
+      const auto otherWalls = addWalls({512, 0}, {640, 128});
+      walls.insert(walls.end(), otherWalls.begin(), otherWalls.end());
+      selectNodes(map, walls);
+
+      CHECK(addRoofs({.type = RoofType::Hip, .pitch = 0.5}, std::nullopt));
+      CHECK(map.selection().brushes.size() == 2);
+      CHECK(selectionBounds() == vm::bbox3d{{0, 0, 128}, {640, 192, 128 + 48}});
+    }
+
+    SECTION("Every building's roof gets a group of its own if a group name is given")
+    {
+      auto walls = addWalls({0, 0}, {256, 192});
+      const auto otherWalls = addWalls({512, 0}, {640, 128});
+      walls.insert(walls.end(), otherWalls.begin(), otherWalls.end());
+      selectNodes(map, walls);
+
+      CHECK(addRoofs({.type = RoofType::Hip, .thickness = 16.0, .pitch = 0.5}, "Roof"));
+      REQUIRE(map.selection().groups.size() == 2);
+      CHECK(map.selection().nodes.size() == 2);
+      for (const auto* groupNode : map.selection().groups)
+      {
+        CHECK(groupNode->group().name() == "Roof");
+        CHECK(groupNode->childCount() == 4);
+      }
+
+      map.undoCommand();
+      CHECK(map.selection().nodes == walls);
+    }
+
+    SECTION("A building that stands inside the walls of another is covered by its roof")
+    {
+      auto walls = addWalls({0, 0}, {512, 512});
+      const auto innerWalls = addWalls({128, 128}, {256, 256});
+      walls.insert(walls.end(), innerWalls.begin(), innerWalls.end());
+      selectNodes(map, walls);
+
+      CHECK(addRoofs({.type = RoofType::Hip, .pitch = 0.5}, std::nullopt));
+      CHECK(map.selection().brushes.size() == 1);
+      CHECK(selectionBounds() == vm::bbox3d{{0, 0, 128}, {512, 512, 128 + 128}});
+    }
+
+    SECTION("Buildings that touch at a corner get their own roofs")
+    {
+      auto walls = addWalls({0, 0}, {256, 256});
+      const auto otherWalls = addWalls({256, 256}, {512, 512});
+      walls.insert(walls.end(), otherWalls.begin(), otherWalls.end());
+      selectNodes(map, walls);
+
+      CHECK(addRoofs({.type = RoofType::Hip, .pitch = 0.5}, std::nullopt));
+      CHECK(map.selection().brushes.size() == 2);
+    }
+
+    SECTION("The walls below the gables get the material of the walls")
+    {
+      selectNodes(map, addWalls({0, 0}, {256, 192}));
+      map.setCurrentMaterialName("roof");
+
+      CHECK(addRoofs(
+        {.type = RoofType::Gable, .thickness = 16.0, .pitch = 0.5}, std::nullopt));
+      const auto materials = map.selection().brushes
+                             | std::views::transform([](const auto* brushNode) {
+                                 return brushNode->brush().face(0).materialName();
+                               })
+                             | kdl::ranges::to<std::vector>();
+      CHECK(std::ranges::count(materials, "roof") == 2);
+      CHECK(std::ranges::count(materials, "wall") == 2);
+    }
+
+    SECTION("Needs selected brushes")
+    {
+      CHECK(!addRoofs(
+        {.type = RoofType::Hip, .thickness = 16.0, .pitch = 0.5}, std::nullopt));
+      CHECK(map.selection().nodes.empty());
+    }
+  }
+
+  SECTION("computeSelectionOutlines")
+  {
+    auto& map = fixture.create();
+
+    // two rooms that overlap in a corner form an L-shaped building
+    auto walls = addWalls(map, {0, 0}, {256, 96});
+    const auto otherWalls = addWalls(map, {0, 0}, {96, 256});
+    walls.insert(walls.end(), otherWalls.begin(), otherWalls.end());
+    selectNodes(map, walls);
+
+    const auto isL = [](const std::vector<std::vector<vm::vec2d>>& outlines) {
+      const auto corners = std::vector<vm::vec2d>{
+        {0, 0}, {256, 0}, {256, 96}, {96, 96}, {96, 256}, {0, 256}};
+      return outlines.size() == 1 && outlines.front().size() == corners.size()
+             && std::ranges::all_of(corners, [&](const auto& corner) {
+                  return std::ranges::any_of(outlines.front(), [&](const auto& point) {
+                    return vm::distance(point, corner) < 1e-6;
+                  });
+                });
+    };
+
+    SECTION("The outline of walls covers the rooms inside them")
+    {
+      CHECK(isL(computeSelectionOutlines(map)));
+    }
+
+    SECTION("The outline of a roof is the outline of the walls under it")
+    {
+      const auto type = GENERATE(
+        RoofType::Gable,
+        RoofType::Hip,
+        RoofType::Shed,
+        RoofType::Gambrel,
+        RoofType::Mansard,
+        RoofType::Barrel,
+        RoofType::Dome);
+      const auto thickness = GENERATE(std::optional<double>{}, std::optional{16.0});
+      CAPTURE(type, thickness);
+
+      REQUIRE(addRoof(
+        map,
+        computeRoofPlans(map),
+        {.type = type, .thickness = thickness, .pitch = 0.5},
+        std::nullopt));
+      CHECK(isL(computeSelectionOutlines(map)));
+    }
+
+    SECTION("Nothing selected has no outline")
+    {
+      deselectAll(map);
+      CHECK(computeSelectionOutlines(map).empty());
+    }
+  }
+
+  SECTION("selectionWallMaterialName")
+  {
+    auto& map = fixture.create();
+    map.setCurrentMaterialName("current");
+
+    SECTION("is the current material if nothing is selected")
+    {
+      CHECK(selectionWallMaterialName(map) == "current");
+    }
+
+    SECTION("is the material of most of the upright faces")
+    {
+      const auto walls = addWalls(map, {0, 0}, {256, 192});
+      selectNodes(map, walls);
+      // the floor is wide, but flat
+      const auto builder = BrushBuilder{map.worldNode().mapFormat(), map.worldBounds()};
+      selectNodes(
+        map,
+        {addNode(
+          map,
+          parentForNodes(map),
+          std::make_unique<BrushNode>(
+            builder.createCuboid(vm::bbox3d{{0, 0, -16}, {256, 192, 0}}, "floor")
+            | kdl::value()))});
+
+      CHECK(selectionWallMaterialName(map) == "wall");
+    }
+
+    SECTION("leaves out the slopes of a hollow roof, but not its gable walls")
+    {
+      selectNodes(map, addWalls(map, {0, 0}, {256, 192}));
+      map.setCurrentMaterialName("roof");
+      REQUIRE(addRoof(
+        map,
+        computeRoofPlans(map),
+        {.type = RoofType::Gable, .thickness = 32.0, .pitch = 0.5},
+        std::nullopt));
+
+      CHECK(selectionWallMaterialName(map) == "wall");
     }
   }
 

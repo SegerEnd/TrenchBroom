@@ -23,7 +23,7 @@
 #include "mdl/CircleShape.h"
 #include "mdl/Polyhedron3.h"
 #include "mdl/RockFormation.h"
-#include "mdl/RoofType.h"
+#include "mdl/RoofShape.h"
 #include "mdl/SurfaceAttributes.h"
 #include "mdl/UvAttributes.h"
 
@@ -169,26 +169,59 @@ public:
     const std::string& textureName) const;
 
   /**
-   * Creates a roof that fills the bounds. With a thickness, the roof is hollow and its
-   * open sides are closed by walls, unless the bounds are too small for that.
-   *
-   * `direction` is the axis direction in which the roof rises. Gable, gambrel and barrel
-   * roofs also rise from the opposite side, and roofs that rise from all sides ignore the
-   * direction. By default, the ridge runs along the longer side of the bounds.
+   * Creates a roof of the given shape that fills the bounds, from the bottom of its eaves
+   * to its top. A floor plan, as for the other createRoof, limits the roof to an outline
+   * within the bounds, such as that of a roof that it replaces. The walls below the roof
+   * are the overhang inside the bounds or the floor plan. A hollow roof is solid if the
+   * bounds are too small for its thickness, and has no overhang if they are too narrow
+   * for it. By default, the ridge runs along the longer side of the bounds.
    *
    * The thickness is measured vertically instead of at a right angle to the slope. Then
-   * all vertices of gable, hip, gambrel and mansard roofs are on the integer grid if the
-   * bounds are, the side along which the roof rises is a multiple of 8 and the height
-   * minus the thickness is a multiple of 4. For a roof that rises from all sides, that
-   * side is the shorter one. The walls of a shed roof and the curves of barrel and dome
-   * roofs can be off the grid.
+   * all vertices of gable, hip, gambrel and mansard roofs without an overhang are on the
+   * integer grid if the bounds are, the side along which the roof rises is a multiple of
+   * 8 and the height minus the thickness is a multiple of 4. For a roof that rises from
+   * all sides, that side is the shorter one. The walls of a shed roof and the curves of
+   * barrel and dome roofs can be off the grid.
+   *
+   * @param wallMaterialName the material of the walls below the gables, of the rim of a
+   * flat roof and of the upright faces of a solid roof
    */
   Result<std::vector<Brush>> createRoof(
     const vm::bbox3d& bounds,
-    RoofType type,
-    std::optional<double> thickness,
-    const std::optional<vm::vec3d>& direction,
-    const std::string& materialName) const;
+    const RoofShape& shape,
+    const std::vector<std::vector<vm::vec2d>>& floorPlan,
+    const std::string& materialName,
+    const std::string& wallMaterialName) const;
+
+  /**
+   * Creates a roof of the given shape on a floor plan, such as the outline of the walls
+   * of a building seen from above, whose walls end at the given height. The roof rises
+   * from there at the shape's pitch, and the rim of a flat roof is as high as the shape
+   * says. The eaves stick out past the walls by the overhang, and the walls below the
+   * gables stand on the walls of the building.
+   *
+   * Gable, gambrel and barrel roofs have a gable at the end of every wing, and a shed
+   * roof rises from the walls that face the direction. Without a direction, a roof rises
+   * at right angles to the longest wall, and only wings that are longer than they are
+   * wide end in a gable. If the overhang is a multiple of 8 and the walls are on a grid
+   * of 8, a pitch of a multiple of 1/8 keeps the corners of gable, hip and shed roofs on
+   * the grid.
+   *
+   * @param floorPlan the outline of the floor plan: every part counter-clockwise and
+   * every hole clockwise, without collinear consecutive walls
+   * @param wallMaterialName the material of the walls below the gables, of the rim of a
+   * flat roof and of the upright faces of a solid roof
+   * @param fixedWalls for every wall of the floor plan, in order, whether it stands
+   * against a higher part of the building: the roof doesn't rise from it, its eaves don't
+   * stick out past it and it gets no gable wall or rim; empty if there are none
+   */
+  Result<std::vector<Brush>> createRoof(
+    const std::vector<std::vector<vm::vec2d>>& floorPlan,
+    double z,
+    const RoofShape& shape,
+    const std::string& materialName,
+    const std::string& wallMaterialName,
+    const std::vector<bool>& fixedWalls = {}) const;
 
   Result<Brush> createBrush(
     const std::vector<vm::vec3d>& points, const std::string& materialName) const;

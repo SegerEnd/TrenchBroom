@@ -19,11 +19,19 @@
 
 #pragma once
 
+#include "base/NotifierConnection.h"
 #include "base/Result.h"
 #include "mdl/BrushBuilder.h"
+#include "mdl/Map_Brushes.h"
+#include "mdl/RoofShape.h"
 #include "ui/DrawShapeToolExtension.h"
 
 #include <vector>
+
+namespace tb::mdl
+{
+class Node;
+}
 
 namespace tb::ui
 {
@@ -116,6 +124,8 @@ public:
   const std::filesystem::path& iconPath() const override;
   Result<std::vector<mdl::Brush>> createBrushes(
     const vm::bbox3d& bounds, const DrawShapeToolParameters& parameters) const override;
+  Result<std::vector<mdl::Brush>> createBrushesForSelection(
+    const vm::bbox3d& bounds, const DrawShapeToolParameters& parameters) const override;
 };
 
 class DrawShapeToolRockExtension : public DrawShapeToolExtension
@@ -132,5 +142,27 @@ public:
 
 std::vector<std::unique_ptr<DrawShapeToolExtension>> createDrawShapeToolExtensions(
   MapDocument& document);
+
+/**
+ * Adds roofs with the parameters on top of the selected walls. If brushes that tools
+ * create are grouped, every roof gets a group of its own. The roofs that it added last
+ * follow the parameters for as long as they stay selected and nothing else changes, and
+ * adding roofs while they are selected replaces them instead of putting roofs on them.
+ */
+class RoofAdder
+{
+private:
+  MapDocument& m_document;
+  DrawShapeToolParameters& m_parameters;
+  std::vector<mdl::RoofPlan> m_plans;
+  mdl::RoofShape m_shape;
+  std::vector<mdl::Node*> m_roofs;
+  NotifierConnection m_notifierConnection;
+
+public:
+  RoofAdder(MapDocument& document, DrawShapeToolParameters& parameters);
+
+  bool addRoof();
+};
 
 } // namespace tb::ui

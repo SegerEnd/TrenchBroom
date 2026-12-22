@@ -23,6 +23,8 @@
 #include "vm/util.h"
 #include "vm/vec.h"
 
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace tb::mdl
@@ -35,6 +37,7 @@ enum class UvAxis;
 enum class UvSign;
 enum class UvPolicy;
 enum class UvFitMode;
+struct RoofShape;
 
 struct UpdateBrushFaceAttributes;
 
@@ -55,6 +58,56 @@ enum class UvFitDirection
 };
 
 bool createBrush(Map& map, const std::vector<vm::vec3d>& points);
+
+/**
+ * Returns the outline of every building that the selected brushes form when seen from
+ * above. The rooms inside the walls are filled, and a building that stands inside another
+ * one is part of it.
+ */
+std::vector<std::vector<vm::vec2d>> computeSelectionOutlines(const Map& map);
+
+/**
+ * Returns the material that covers the most of the upright faces of the selected brushes
+ * that stand on a level face, such as walls, gable walls and rims but not the slopes of a
+ * hollow roof, or the current material if there are none.
+ */
+std::string selectionWallMaterialName(const Map& map);
+
+/**
+ * A roof for a part of a building: the floor plan that it covers, the height at which the
+ * walls of that part end, for every wall of the floor plan whether it stands against a
+ * higher part, and the material of the walls.
+ */
+struct RoofPlan
+{
+  std::vector<std::vector<vm::vec2d>> floorPlan;
+  double z;
+  std::vector<bool> fixedWalls;
+  std::string wallMaterialName;
+};
+
+/**
+ * Returns the roofs for the selected brushes, such as the walls of buildings. Every
+ * separate building gets a roof, and so does every part of a building whose walls end at
+ * a different height, at the top of its walls. The roof of a lower part stops at the
+ * walls of a higher part. If a building has rooms, a part without a room of its own, such
+ * as a chimney, gets no roof. A brush that another one stands on, such as a floor, only
+ * fills in the outline of a building without rooms.
+ */
+std::vector<RoofPlan> computeRoofPlans(const Map& map);
+
+/**
+ * Adds a roof of the given shape for each of the given plans, and selects them. The roofs
+ * have the current material, and if a group name is given, every roof gets a group of
+ * its own with that name.
+ *
+ * @return true if a roof was added
+ */
+bool addRoof(
+  Map& map,
+  const std::vector<RoofPlan>& plans,
+  const RoofShape& shape,
+  const std::optional<std::string>& groupName);
 
 bool setBrushFaceAttributes(Map& map, const UpdateBrushFaceAttributes& update);
 

@@ -18,11 +18,21 @@
  */
 
 #include "Observer.h"
+#include "PreferenceOverride.h"
 #include "mdl/BrushBuilder.h"
+#include "mdl/BrushNode.h"
 #include "mdl/CatchConfig.h"
 #include "mdl/CircleShape.h"
+#include "mdl/GroupNode.h"
+#include "mdl/LayerNode.h"
+#include "mdl/Map.h"
+#include "mdl/Map_Nodes.h"
+#include "mdl/Map_Selection.h"
+#include "mdl/WorldNode.h"
+#include "prefs/Preferences.h"
 #include "ui/DrawShapeToolExtensions.h"
 #include "ui/DrawShapeToolParameters.h"
+#include "ui/MapDocument.h"
 #include "ui/MapDocumentFixture.h"
 
 #include "kd/ranges/fold.h"
@@ -531,6 +541,155 @@ TEST_CASE("DrawShapeToolRoofExtension")
     parameters.setRoofType(mdl::RoofType::Hip);
     CHECK(hasVertex({32, 0, 112}));
   }
+
+  SECTION("Applying the parameters to a roof that was added to walls keeps it as it is")
+  {
+    const auto type = GENERATE(from_range(mdl::RoofTypes));
+    const auto isHollow = GENERATE(true, false);
+    CAPTURE(type, isHollow);
+
+    // two blocks that form an L
+    auto& map = document.map();
+    const auto builder =
+      mdl::BrushBuilder{map.worldNode().mapFormat(), map.worldBounds()};
+    auto blocks = std::vector<mdl::Node*>{};
+    for (const auto& blockBounds :
+         {vm::bbox3d{{0, 0, 0}, {256, 96, 128}}, vm::bbox3d{{0, 0, 0}, {96, 256, 128}}})
+    {
+      blocks.push_back(
+        mdl::addNode(
+          map,
+          mdl::parentForNodes(map),
+          std::make_unique<mdl::BrushNode>(
+            builder.createCuboid(blockBounds, "wall") | kdl::value())));
+    }
+    mdl::selectNodes(map, blocks);
+
+    parameters.setRoofType(type);
+    parameters.setHollowRoof(isHollow);
+    parameters.setRoofOverhang(16.0);
+    REQUIRE(RoofAdder{document, parameters}.addRoof());
+
+    auto roofVertices = std::vector<vm::vec3d>{};
+    for (const auto* brushNode : map.selection().allBrushes())
+    {
+      const auto positions = brushNode->brush().vertexPositions();
+      roofVertices.insert(roofVertices.end(), positions.begin(), positions.end());
+    }
+    auto appliedVertices = std::vector<vm::vec3d>{};
+    for (const auto& brush :
+         extension.createBrushesForSelection(*map.selectionBounds(), parameters)
+           | kdl::value())
+    {
+      const auto positions = brush.vertexPositions();
+      appliedVertices.insert(appliedVertices.end(), positions.begin(), positions.end());
+    }
+
+    const auto isPartOf = [](const auto& vertices) {
+      return [&](const auto& vertex) {
+        return std::ranges::any_of(vertices, [&](const auto& other) {
+          return vm::distance(vertex, other) < 1e-6;
+        });
+      };
+    };
+    CHECK(roofVertices.size() == appliedVertices.size());
+    CHECK(std::ranges::all_of(roofVertices, isPartOf(appliedVertices)));
+    CHECK(std::ranges::all_of(appliedVertices, isPartOf(roofVertices)));
+  }
+}
+
+TEST_CASE("RoofAdder")
+{
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.create();
+  auto& map = document.map();
+  auto parameters = DrawShapeToolParameters{};
+  auto roofAdder = RoofAdder{document, parameters};
+
+  const auto builder = mdl::BrushBuilder{map.worldNode().mapFormat(), map.worldBounds()};
+  auto* block = mdl::addNode(
+    map,
+    mdl::parentForNodes(map),
+    std::make_unique<mdl::BrushNode>(
+      builder.createCuboid(vm::bbox3d{{-128, -96, 0}, {128, 96, 112}}, "material")
+      | kdl::value()));
+  mdl::selectNodes(map, {block});
+
+  // a solid roof that rises along X, by 0.5 for each of the 128 units up to the ridge
+  parameters.setRoofPitch(0.5);
+  parameters.setHollowRoof(false);
+  parameters.setRoofDirection(DrawShapeToolParameters::StairDirection::PosX);
+  const auto roofHasVertex = [&](const vm::vec3d& position) {
+    return map.selection().brushes.size() == 1u
+           && map.selection().brushes.front()->brush().hasVertex(position);
+  };
+  const auto brushCount = [&]() { return map.worldNode().defaultLayer()->childCount(); };
+
+  SECTION("addRoof")
+  {
+    SECTION("puts a roof with the parameters on the selected walls")
+    {
+      CHECK(roofAdder.addRoof());
+      CHECK(roofHasVertex({0, 96, 112 + 64}));
+    }
+
+    SECTION("groups the roof if brushes that tools create are grouped")
+    {
+      const auto isGrouping = GENERATE(true, false);
+      const auto grouping =
+        PreferenceOverride{Preferences::GroupBrushesCreatedByTools, isGrouping};
+
+      // a hollow roof consists of several brushes
+      parameters.setHollowRoof(true);
+      CHECK(roofAdder.addRoof());
+
+      if (isGrouping)
+      {
+        REQUIRE(map.selection().groups.size() == 1u);
+        CHECK(map.selection().groups.front()->group().name() == "Roof");
+        CHECK(map.selection().brushes.empty());
+      }
+      else
+      {
+        CHECK(map.selection().groups.empty());
+        CHECK(map.selection().brushes.size() > 1u);
+      }
+    }
+
+    SECTION("replaces the roof that it added while that is selected")
+    {
+      REQUIRE(roofAdder.addRoof());
+      CHECK(roofAdder.addRoof());
+      CHECK(brushCount() == 2u);
+      CHECK(roofHasVertex({0, 96, 112 + 64}));
+    }
+
+    SECTION("changes the roof that it added with the parameters while that is selected")
+    {
+      REQUIRE(roofAdder.addRoof());
+      parameters.setRoofPitch(1.0);
+      CHECK(brushCount() == 2u);
+      CHECK(roofHasVertex({0, 96, 112 + 128}));
+
+      map.undoCommand();
+      CHECK(roofHasVertex({0, 96, 112 + 64}));
+    }
+
+    SECTION("leaves the roof that it added alone once anything else happened")
+    {
+      REQUIRE(roofAdder.addRoof());
+      const auto roof = map.selection().nodes;
+      mdl::deselectAll(map);
+      mdl::selectNodes(map, roof);
+
+      parameters.setRoofPitch(1.0);
+      CHECK(roofHasVertex({0, 96, 112 + 64}));
+
+      // so another roof goes on top of it
+      CHECK(roofAdder.addRoof());
+      CHECK(brushCount() == 3u);
+    }
+  }
 }
 
 TEST_CASE("DrawShapeToolRockExtension")
@@ -654,6 +813,7 @@ TEST_CASE("DrawShapeToolParameters")
     REQUIRE(parameters.roofType() == mdl::RoofType::Gable);
     REQUIRE(parameters.roofDirection() == std::nullopt);
     REQUIRE(parameters.hollowRoof() == true);
+    REQUIRE(parameters.roofPitch() == 1.0);
     REQUIRE(parameters.rockType() == mdl::RockType::Boulder);
     REQUIRE(parameters.rockDetail() == 0.5);
     REQUIRE(parameters.rockSeed() == 0);
@@ -856,6 +1016,18 @@ TEST_CASE("DrawShapeToolParameters")
 
     parameters.setHollowRoof(false);
     CHECK(parameters.hollowRoof() == false);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+  }
+
+  SECTION("RoofPitch modifications")
+  {
+    auto parametersDidChange = Observer<>{parameters.parametersDidChangeNotifier};
+
+    parameters.setRoofPitch(1.0);
+    CHECK(parametersDidChange.notifications.empty());
+
+    parameters.setRoofPitch(0.5);
+    CHECK(parameters.roofPitch() == 0.5);
     CHECK(parametersDidChange.notifications.size() == 1u);
   }
 

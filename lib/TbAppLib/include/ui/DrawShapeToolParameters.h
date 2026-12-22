@@ -74,6 +74,9 @@ private:
   mdl::RoofType m_roofType = mdl::RoofType::Gable;
   std::optional<StairDirection> m_roofDirection;
   bool m_hollowRoof = true;
+  double m_roofPitch = 1.0;
+  double m_roofOverhang = 0.0;
+  double m_roofRim = 32.0;
 
   // For rock shapes
   mdl::RockType m_rockType = mdl::RockType::Boulder;
@@ -120,6 +123,21 @@ public:
 
   bool hollowRoof() const;
   void setHollowRoof(bool hollowRoof);
+
+  /**
+   * How steep a roof that is added to walls is: how many times as high above the eaves
+   * its top is as it is far from them.
+   */
+  double roofPitch() const;
+  void setRoofPitch(double roofPitch);
+
+  /** How far the eaves of a roof stick out past its walls. */
+  double roofOverhang() const;
+  void setRoofOverhang(double roofOverhang);
+
+  /** How high the rim around a flat roof that is added to walls is. */
+  double roofRim() const;
+  void setRoofRim(double roofRim);
 
   mdl::RockType rockType() const;
   void setRockType(mdl::RockType rockType);

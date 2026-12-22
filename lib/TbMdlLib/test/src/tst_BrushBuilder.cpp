@@ -783,8 +783,18 @@ TEST_CASE("BrushBuilder")
     // roofs sit on walls, so the bounds are neither centered nor at z=0
     const auto bounds = vm::bbox3d{{32, -64, 96}, {288, 128, 208}};
     const auto center = bounds.center();
-    const auto createRoof = [&](const auto&... args) {
-      return builder.createRoof(args..., "someName") | kdl::value();
+    const auto createRoof = [&](
+                              const vm::bbox3d& roofBounds,
+                              const RoofType type,
+                              const std::optional<double> thickness,
+                              const std::optional<vm::vec3d>& direction) {
+      return builder.createRoof(
+               roofBounds,
+               {.type = type, .thickness = thickness, .direction = direction},
+               {},
+               "someName",
+               "someName")
+             | kdl::value();
     };
 
     // The height of the roof above the bottom of the bounds, at an offset from the center
@@ -889,6 +899,72 @@ TEST_CASE("BrushBuilder")
       }
     }
 
+    SECTION(
+      "A shed roof without a direction rises across the shorter side, towards +X or +Y")
+    {
+      using T = std::tuple<vm::bbox3d, vm::vec3d>;
+      const auto [shedBounds, highCorner] = GENERATE(
+        values<T>({
+          {vm::bbox3d{{0, 0, 0}, {256, 128, 64}}, vm::vec3d{0, 128, 64}},
+          {vm::bbox3d{{0, 0, 0}, {128, 256, 64}}, vm::vec3d{128, 0, 64}},
+        }));
+      CAPTURE(shedBounds);
+
+      const auto roof =
+        createRoof(shedBounds, RoofType::Shed, std::nullopt, std::nullopt);
+      REQUIRE(roof.size() == 1);
+      CHECK(roof.front().hasVertex(highCorner));
+    }
+
+    SECTION("A floor plan limits the roof to its outline, and the roof fills the bounds")
+    {
+      const auto type = GENERATE(from_range(RoofTypes));
+      const auto thickness = GENERATE(std::optional<double>{}, std::optional{16.0});
+      CAPTURE(type, thickness);
+
+      // an L that leaves out the corner beyond x=128 and y=32
+      const auto floorPlan = std::vector<std::vector<vm::vec2d>>{
+        {{32, -64}, {288, -64}, {288, 32}, {128, 32}, {128, 128}, {32, 128}}};
+      const auto roof = builder.createRoof(
+                          bounds,
+                          {.type = type, .thickness = thickness},
+                          floorPlan,
+                          "someName",
+                          "someName")
+                        | kdl::value();
+
+      auto vertices = std::vector<vm::vec3d>{};
+      for (const auto& brush : roof)
+      {
+        const auto positions = brush.vertexPositions();
+        vertices.insert(vertices.end(), positions.begin(), positions.end());
+      }
+      CHECK(std::ranges::none_of(vertices, [](const auto& v) {
+        return v.x() > 128.0 + 1e-6 && v.y() > 32.0 + 1e-6;
+      }));
+      CHECK(
+        std::ranges::max(vertices, {}, [](const auto& v) { return v.z(); }).z()
+        == vm::approx{bounds.max.z()});
+    }
+
+    SECTION("With an overhang, the walls are as far inside the eaves, which hang lower")
+    {
+      const auto roof =
+        builder.createRoof(
+          bounds, {.type = RoofType::Hip, .overhang = 16.0}, {}, "someName", "someName")
+        | kdl::value();
+      CHECK(getMergedBounds(roof) == bounds);
+
+      const auto isCovered = [&](const vm::vec3d& point) {
+        return std::ranges::any_of(
+          roof, [&](const auto& brush) { return brush.containsPoint(point); });
+      };
+      // the eaves reach down to the bottom of the bounds, but the space inside the walls
+      // doesn't
+      CHECK(isCovered({center.x(), bounds.min.y() + 15, bounds.min.z() + 1}));
+      CHECK(!isCovered({center.x(), bounds.min.y() + 17, bounds.min.z() + 1}));
+    }
+
     SECTION("Hollow roofs")
     {
       const auto type = GENERATE(from_range(RoofTypes));
@@ -896,16 +972,19 @@ TEST_CASE("BrushBuilder")
 
       SECTION("consist of slopes and walls")
       {
-        // every slope is cut where it bends
+        // every slope is cut where it bends, and a flat roof is one slab with a rim
         const auto slopes =
           type == RoofType::Gable || type == RoofType::Gambrel || type == RoofType::Barrel
             ? 2u
           : type == RoofType::Shed ? 1u
+          : type == RoofType::Flat ? 1u
                                    : 4u;
         const auto bends = type == RoofType::Gambrel || type == RoofType::Mansard ? 2u
                            : type == RoofType::Barrel || type == RoofType::Dome   ? 8u
                                                                                   : 1u;
-        const auto walls = type == RoofType::Shed ? 3u : 4u - slopes;
+        const auto walls = type == RoofType::Shed   ? 3u
+                           : type == RoofType::Flat ? 4u
+                                                    : 4u - slopes;
 
         const auto roof = createRoof(bounds, type, 16.0, std::nullopt);
         CHECK(roof.size() == slopes * bends + walls);
@@ -1033,6 +1112,370 @@ TEST_CASE("BrushBuilder")
       CHECK(
         createRoof(vm::bbox3d{vm::vec3d{0, 0, 0}, size}, type, thickness, std::nullopt)
           .empty());
+    }
+  }
+
+  SECTION("createRoof on a floor plan")
+  {
+    const auto mapFormat = GENERATE(MapFormat::Standard, MapFormat::Valve);
+    const auto builder = BrushBuilder{mapFormat, worldBounds};
+    CAPTURE(mapFormat);
+
+    // an L of two wings that are 96 units wide, with walls that are 96 units high
+    const auto plan = std::vector<std::vector<vm::vec2d>>{
+      {{0, 0}, {256, 0}, {256, 96}, {96, 96}, {96, 256}, {0, 256}}};
+    const auto createRoof = [&](
+                              const std::vector<std::vector<vm::vec2d>>& floorPlan,
+                              const RoofType type,
+                              const std::optional<double> thickness,
+                              const RoofShape& shape = {}) {
+      auto withType = shape;
+      withType.type = type;
+      withType.thickness = thickness;
+      withType.pitch = 0.5;
+      return builder.createRoof(floorPlan, 96.0, withType, "someName", "wallName")
+             | kdl::value();
+    };
+
+    const auto heightAt = [](const auto& brushes, const double x, const double y) {
+      const auto ray = vm::ray3d{{x, y, 1024}, {0, 0, -1}};
+      auto result = 0.0;
+      for (const auto& brush : brushes)
+      {
+        for (const auto& face : brush.faces())
+        {
+          if (const auto distance = face.intersectWithRay(ray))
+          {
+            result = std::max(result, 1024.0 - *distance);
+          }
+        }
+      }
+      return result;
+    };
+
+    // how many parts a point is inside of; parts share faces, so a point on a face isn't
+    // inside both
+    const auto partsAround = [](const auto& brushes, const vm::vec3d& point) {
+      return std::ranges::count_if(brushes, [&](const auto& brush) {
+        return std::ranges::all_of(brush.faces(), [&](const auto& face) {
+          return face.boundary().point_status(point) == vm::plane_status::below;
+        });
+      });
+    };
+
+    // the points are off the ridges, because a ray along an edge can hit the wrong face
+    SECTION("A hip roof rises from every wall, with a valley between the wings")
+    {
+      const auto roof = createRoof(plan, RoofType::Hip, std::nullopt);
+      CHECK(heightAt(roof, 40, 200) == vm::approx{96.0 + 20.0});
+      CHECK(heightAt(roof, 200, 40) == vm::approx{96.0 + 20.0});
+      CHECK(heightAt(roof, 250, 40) == vm::approx{96.0 + 3.0});
+      // on the valley
+      CHECK(heightAt(roof, 72, 72) == vm::approx{96.0 + 12.0});
+    }
+
+    SECTION("A gable roof has a gable at the end of every wing")
+    {
+      const auto roof = createRoof(plan, RoofType::Gable, std::nullopt);
+      CHECK(heightAt(roof, 250, 40) == vm::approx{96.0 + 20.0});
+      CHECK(heightAt(roof, 40, 250) == vm::approx{96.0 + 20.0});
+      CHECK(heightAt(roof, 250, 24) == vm::approx{96.0 + 12.0});
+    }
+
+    SECTION("Hollow roofs close their gables, and their parts do not overlap")
+    {
+      const auto type = GENERATE(from_range(RoofTypes));
+      const auto overhang = GENERATE(0.0, 16.0);
+      CAPTURE(type, overhang);
+
+      const auto roof = createRoof(plan, type, 16.0, {.overhang = overhang});
+      auto overlaps = 0;
+      for (auto x = 0.5 - overhang; x < 256.0; x += 7.0)
+      {
+        for (auto y = 0.5 - overhang; y < 256.0; y += 7.0)
+        {
+          for (auto z = 96.5 - overhang; z < 200.0; z += 7.0)
+          {
+            overlaps += partsAround(roof, {x, y, z}) > 1 ? 1 : 0;
+          }
+        }
+      }
+      CHECK(overlaps == 0);
+
+      if (type == RoofType::Gable)
+      {
+        // below the ridge at the end of each wing
+        CHECK(partsAround(roof, {255.5, 48.5, 110}) == 1);
+        CHECK(partsAround(roof, {48.5, 255.5, 110}) == 1);
+        // the space below the roof is empty
+        CHECK(partsAround(roof, {48.5, 48.5, 110}) == 0);
+      }
+    }
+
+    SECTION("An overhang leaves the roof above the walls as it is, and its eaves lower")
+    {
+      const auto type = GENERATE(
+        RoofType::Gable,
+        RoofType::Hip,
+        RoofType::Shed,
+        RoofType::Gambrel,
+        RoofType::Mansard,
+        RoofType::Barrel,
+        RoofType::Dome);
+      const auto thickness = GENERATE(std::optional<double>{}, std::optional{16.0});
+      CAPTURE(type, thickness);
+
+      const auto roof = createRoof(plan, type, thickness);
+      const auto withOverhang = createRoof(plan, type, thickness, {.overhang = 16});
+      for (const auto& [x, y] : std::vector<std::pair<double, double>>{
+             {40, 200}, {200, 40}, {250, 40}, {72, 72}, {8, 128}, {120, 30}})
+      {
+        CAPTURE(x, y);
+        CHECK(heightAt(withOverhang, x, y) == vm::approx{heightAt(roof, x, y)});
+      }
+
+      // the eaves continue the roof at its pitch, so halfway out, they are 0.5 * 8 lower
+      // than at the walls
+      const auto eave = thickness.value_or(0.0);
+      if (risesFromAllSides(type))
+      {
+        CHECK(heightAt(withOverhang, -8, 128) == vm::approx{96.0 + eave - 4.0});
+      }
+      CHECK(heightAt(withOverhang, -17, 128) == 0.0);
+      CHECK(
+        getMergedBounds(withOverhang)->min == vm::approx{vm::vec3d{-16, -16, 96 - 8}});
+    }
+
+    SECTION("The gables stick out as well, and their walls stand on the walls")
+    {
+      const auto roof = createRoof(plan, RoofType::Gable, 16.0, {.overhang = 16});
+      const auto bounds = getMergedBounds(roof).value();
+      CHECK(bounds.min.xy() == vm::approx{vm::vec2d{-16, -16}});
+      CHECK(bounds.max.xy() == vm::approx{vm::vec2d{272, 272}});
+
+      // below the ridge at the end of each wing, inside and outside the walls
+      CHECK(partsAround(roof, {255.5, 48.5, 110}) == 1);
+      CHECK(partsAround(roof, {48.5, 255.5, 110}) == 1);
+      CHECK(partsAround(roof, {256.5, 48.5, 110}) == 0);
+    }
+
+    SECTION("A floor plan that is too narrow for the overhang has no roof")
+    {
+      // the walls of the notch would meet where the eaves stick out into it
+      const auto u = std::vector<std::vector<vm::vec2d>>{
+        {{0, 0},
+         {256, 0},
+         {256, 256},
+         {160, 256},
+         {160, 96},
+         {96, 96},
+         {96, 256},
+         {0, 256}}};
+      const auto createU = [&](const double overhang) {
+        return builder.createRoof(
+          u, 96.0, {.type = RoofType::Hip, .overhang = overhang}, "someName", "wallName");
+      };
+      CHECK(createU(16.0).is_success());
+      CHECK(createU(32.0).is_error());
+    }
+
+    SECTION("Gable walls get the wall material")
+    {
+      const auto roof = createRoof(plan, RoofType::Gable, 16.0);
+      const auto materialAt = [&](const vm::vec3d& point) {
+        const auto brush = std::ranges::find_if(
+          roof, [&](const auto& b) { return b.containsPoint(point); });
+        REQUIRE(brush != roof.end());
+        return brush->face(0).materialName();
+      };
+      // just inside the gable at the end of the east wing, and in a slope
+      CHECK(materialAt({250, 48, 100}) == "wallName");
+      CHECK(materialAt({128, 8, 104}) == "someName");
+    }
+
+    SECTION("The upright faces of a solid roof, such as its gable ends, are wall")
+    {
+      const auto roof = createRoof(plan, RoofType::Gable, std::nullopt, {.overhang = 16});
+      auto walls = 0;
+      for (const auto& brush : roof)
+      {
+        for (const auto& face : brush.faces())
+        {
+          const auto isUpright = std::abs(face.normal().z()) < 1e-6;
+          CHECK((face.materialName() == "wallName") == isUpright);
+          walls += isUpright ? 1 : 0;
+        }
+      }
+      CHECK(walls > 0);
+    }
+
+    SECTION(
+      "A wall against a higher part of the building doesn't rise, stick out or get "
+      "a gable wall or rim")
+    {
+      // the end of the east wing stands against a higher part
+      const auto fixedWalls = std::vector<bool>{false, true, false, false, false, false};
+      const auto create = [&](const RoofType type, const RoofShape& shape) {
+        auto withType = shape;
+        withType.type = type;
+        withType.thickness = 16.0;
+        withType.pitch = 0.5;
+        return builder.createRoof(
+                 plan, 96.0, withType, "someName", "wallName", fixedWalls)
+               | kdl::value();
+      };
+
+      const auto hip = create(RoofType::Hip, {.overhang = 16});
+      const auto bounds = getMergedBounds(hip).value();
+      CHECK(bounds.min.x() == vm::approx{-16.0});
+      CHECK(bounds.max.x() == vm::approx{256.0});
+      CHECK(heightAt(hip, 250, 40) == vm::approx{heightAt(hip, 200, 40)});
+
+      CHECK(partsAround(create(RoofType::Gable, {}), {250, 40, 100}) == 0);
+      CHECK(partsAround(create(RoofType::Gable, {}), {40, 250, 100}) == 1);
+
+      const auto flat = create(RoofType::Flat, {.rim = 32});
+      CHECK(partsAround(flat, {250, 48, 96 + 16 + 8}) == 0);
+      CHECK(partsAround(flat, {48, 250, 96 + 16 + 8}) == 1);
+    }
+
+    SECTION("A flat roof is a slab with a rim of wall around it")
+    {
+      const auto overhang = GENERATE(0.0, 16.0);
+      CAPTURE(overhang);
+
+      const auto roof =
+        createRoof(plan, RoofType::Flat, 16.0, {.overhang = overhang, .rim = 32.0});
+      // the slab sits on the walls, and the rim on its edge
+      CHECK(heightAt(roof, 40, 200) == vm::approx{96.0 + 16.0});
+      CHECK(heightAt(roof, 200, 40) == vm::approx{96.0 + 16.0});
+      CHECK(heightAt(roof, 8 - overhang, 128) == vm::approx{96.0 + 16.0 + 32.0});
+      CHECK(heightAt(roof, 24 - overhang, 128) == vm::approx{96.0 + 16.0});
+
+      // the rim is wall, and so are the sides of the slab
+      const auto isWall = [](const auto& face) {
+        return face.materialName() == "wallName";
+      };
+      CHECK(
+        std::ranges::count_if(
+          roof,
+          [&](const auto& brush) { return std::ranges::all_of(brush.faces(), isWall); })
+        == 6);
+      for (const auto& brush : roof)
+      {
+        for (const auto& face : brush.faces())
+        {
+          CHECK(
+            isWall(face)
+            == (std::abs(face.normal().z()) < 0.5 || std::ranges::all_of(brush.faces(), isWall)));
+        }
+      }
+    }
+
+    SECTION("Rounding errors in the floor plan don't break hollow roofs")
+    {
+      // the ridge isn't quite level, so a slope ends in a sliver
+      const auto e = GENERATE(1e-6, 1e-5, 3e-5, 1e-4);
+      CAPTURE(e);
+      CHECK_NOTHROW(createRoof(
+        std::vector<std::vector<vm::vec2d>>{{{0, 0}, {256, 0}, {256, 128}, {0, 128 + e}}},
+        RoofType::Gable,
+        16.0));
+    }
+
+    SECTION("Hollow roofs close every wall that doesn't rise")
+    {
+      const auto roof =
+        createRoof(plan, RoofType::Shed, 16.0, {.direction = vm::vec3d{0, 1, 0}});
+      // the middle of every wall but the one at the bottom, just inside and above it
+      for (const auto& point : std::vector<vm::vec3d>{
+             {248, 48, 97}, {176, 88, 97}, {88, 176, 97}, {48, 248, 97}, {8, 128, 97}})
+      {
+        CAPTURE(point);
+        CHECK(partsAround(roof, point) == 1);
+      }
+    }
+
+    SECTION("A gable roof with a direction has gables at the wing ends that face across")
+    {
+      const auto roof = createRoof(
+        plan, RoofType::Gable, std::nullopt, {.direction = vm::vec3d{0, 1, 0}});
+      // the end of the east wing is a gable
+      CHECK(heightAt(roof, 250, 40) == vm::approx{96.0 + 20.0});
+      // the inner wall of the L faces across, but doesn't end a wing
+      CHECK(heightAt(roof, 90, 200) == vm::approx{96.0 + 3.0});
+    }
+
+    SECTION("A shed roof on a turned building has a single slope")
+    {
+      // a building that is turned by 45 degrees
+      const auto roof = createRoof(
+        std::vector<std::vector<vm::vec2d>>{{{0, 0}, {128, 128}, {64, 192}, {-64, 64}}},
+        RoofType::Shed,
+        std::nullopt);
+
+      auto slopes = 0;
+      for (const auto& brush : roof)
+      {
+        for (const auto& face : brush.faces())
+        {
+          const auto z = std::abs(face.normal().z());
+          slopes += z > 1e-6 && z < 1.0 - 1e-6 ? 1 : 0;
+        }
+      }
+      CHECK(slopes == 1);
+    }
+
+    SECTION("A courtyard is a hole in the floor plan")
+    {
+      const auto roof = createRoof(
+        std::vector<std::vector<vm::vec2d>>{
+          {{0, 0}, {256, 0}, {256, 256}, {0, 256}},
+          {{64, 64}, {64, 192}, {192, 192}, {192, 64}}},
+        RoofType::Hip,
+        std::nullopt);
+      CHECK(heightAt(roof, 28, 128) == vm::approx{96.0 + 14.0});
+      CHECK(heightAt(roof, 128, 128) == 0.0);
+    }
+
+    SECTION("The rows of the material run along the eaves of turned walls")
+    {
+      // a building that is turned by 30 degrees
+      const auto [c, s] =
+        std::pair{std::cos(vm::Cd::pi() / 6.0), std::sin(vm::Cd::pi() / 6.0)};
+      const auto turn = [&](const double x, const double y) {
+        return vm::vec2d{c * x - s * y, s * x + c * y};
+      };
+      const auto turnedPlan = std::vector<std::vector<vm::vec2d>>{
+        {turn(0, 0), turn(256, 0), turn(256, 128), turn(0, 128)}};
+      const auto type = GENERATE(RoofType::Gable, RoofType::Hip, RoofType::Dome);
+      const auto thickness = GENERATE(std::optional<double>{}, std::optional{16.0});
+      CAPTURE(type, thickness);
+
+      const auto roof = createRoof(turnedPlan, type, thickness);
+      const auto center = turn(128, 64);
+      CHECK(heightAt(roof, center.x(), center.y()) > 96.0 + 31.0);
+
+      for (const auto& brush : roof)
+      {
+        for (const auto& face : brush.faces())
+        {
+          const auto& normal = face.normal();
+          if (std::abs(normal.z()) > 1e-6 && std::abs(normal.z()) < 1.0 - 1e-6)
+          {
+            // with the Standard format, the material can't also run straight down a
+            // turned slope, because it is projected onto an axis plane
+            const auto down = normal * normal.z() - vm::vec3d{0, 0, 1};
+            const auto eaves = vm::cross(normal, vm::vec3d{0, 0, 1});
+            CHECK(vm::dot(face.vAxis(), down) > 0.0);
+            CHECK(vm::dot(face.vAxis(), eaves) == vm::approx{0.0, 1e-4});
+
+            const auto bottom = std::ranges::min(
+              face.vertexPositions(), {}, [](const auto& p) { return p.z(); });
+            CHECK(face.uvCoords(bottom).y() == vm::approx{0.0f, 0.001f});
+          }
+        }
+      }
     }
   }
 

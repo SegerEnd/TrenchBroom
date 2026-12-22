@@ -23,6 +23,7 @@
 #include <QPushButton>
 
 #include "mdl/Map.h"
+#include "mdl/Selection.h"
 #include "ui/BorderLine.h"
 #include "ui/MapDocument.h"
 #include "ui/ViewConstants.h"
@@ -60,25 +61,36 @@ void DrawShapeToolExtensionPage::addWidget(QWidget* widget)
   boxLayout->insertWidget(boxLayout->count() - 1, widget, 0, Qt::AlignVCenter);
 }
 
+QPushButton* DrawShapeToolExtensionPage::addButton(
+  MapDocument& document,
+  const QString& text,
+  std::function<bool(const mdl::Selection&)> isEnabled)
+{
+  auto* button = new QPushButton{text};
+  button->setEnabled(false);
+  addWidget(button);
+
+  const auto enableButton =
+    [&document, button, isEnabled = std::move(isEnabled)](const auto&...) {
+      button->setEnabled(isEnabled(document.map().selection()));
+    };
+
+  m_notifierConnection += document.documentWasLoadedNotifier.connect(enableButton);
+  m_notifierConnection += document.documentDidChangeNotifier.connect(enableButton);
+  m_notifierConnection += document.selectionDidChangeNotifier.connect(enableButton);
+  return button;
+}
+
 void DrawShapeToolExtensionPage::addApplyButton(MapDocument& document)
 {
-  auto* applyButton = new QPushButton{tr("Apply")};
-  applyButton->setEnabled(false);
-  connect(applyButton, &QPushButton::clicked, this, [&]() { applyParametersNotifier(); });
-
   if (auto* boxLayout = qobject_cast<QHBoxLayout*>(layout()); boxLayout->count() > 1)
   {
     insertDivider(*boxLayout);
   }
-  addWidget(applyButton);
 
-  const auto enableApplyButton = [&document, applyButton](const auto&...) {
-    applyButton->setEnabled(document.map().selection().hasNodes());
-  };
-
-  m_notifierConnection += document.documentWasLoadedNotifier.connect(enableApplyButton);
-  m_notifierConnection += document.documentDidChangeNotifier.connect(enableApplyButton);
-  m_notifierConnection += document.selectionDidChangeNotifier.connect(enableApplyButton);
+  auto* applyButton = addButton(
+    document, tr("Apply"), [](const auto& selection) { return selection.hasNodes(); });
+  connect(applyButton, &QPushButton::clicked, this, [&]() { applyParametersNotifier(); });
 }
 
 } // namespace tb::ui

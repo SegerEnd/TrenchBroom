@@ -24,9 +24,11 @@
 #include "mdl/BrushBuilder.h"
 #include "mdl/BrushFace.h"
 #include "mdl/BrushNode.h"
+#include "mdl/FloorPlan.h"
 #include "mdl/GameConfig.h"
 #include "mdl/GameInfo.h"
 #include "mdl/Map.h"
+#include "mdl/Map_Groups.h"
 #include "mdl/Map_Nodes.h"
 #include "mdl/Map_Selection.h"
 #include "mdl/Transaction.h"
@@ -35,7 +37,19 @@
 #include "mdl/UvUtils.h"
 #include "mdl/WorldNode.h"
 
+#include "kd/ranges/as_rvalue_view.h"
+#include "kd/ranges/to.h"
+#include "kd/result_fold.h"
+
+#include "vm/convex_hull.h"
+#include "vm/intersection.h"
+
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <map>
 #include <memory>
+#include <ranges>
 
 namespace tb::mdl
 {
@@ -203,6 +217,299 @@ bool createBrush(Map& map, const std::vector<vm::vec3d>& points)
            })
          | kdl::if_error(
            [&](auto e) { map.logger().error() << "Could not create brush: " << e.msg; })
+         | kdl::is_success();
+}
+
+namespace
+{
+
+/** A selected brush seen from above. */
+struct Footprint
+{
+  const Brush* brush;
+  std::vector<vm::vec2d> outline;
+  double bottom;
+  double top;
+
+  vm::vec2d center() const
+  {
+    auto result = vm::vec2d{};
+    for (const auto& point : outline)
+    {
+      result = result + point;
+    }
+    return result / double(outline.size());
+  }
+};
+
+std::vector<Footprint> selectionFootprints(const Map& map)
+{
+  auto result = std::vector<Footprint>{};
+  for (const auto* brushNode : map.selection().allBrushes())
+  {
+    const auto& brush = brushNode->brush();
+
+    // the top and bottom of an upright edge fall on the same point, up to rounding errors
+    // that would break the convex hull
+    auto points = std::vector<vm::vec3d>{};
+    for (const auto& vertex : brush.vertexPositions())
+    {
+      const auto point = vm::vec3d{vertex.xy(), 0};
+      if (std::ranges::none_of(points, [&](const auto& other) {
+            return vm::distance(other, point) < 1e-6;
+          }))
+      {
+        points.push_back(point);
+      }
+    }
+
+    auto outline = vm::convex_hull(points)
+                   | std::views::transform([](const auto& v) { return v.xy(); })
+                   | kdl::ranges::to<std::vector>();
+    if (signedArea(outline) < 0.0)
+    {
+      std::ranges::reverse(outline);
+    }
+    // a brush that is upright and flat has no footprint
+    if (outline.size() > 2)
+    {
+      result.push_back(
+        {&brush, std::move(outline), brush.bounds().min.z(), brush.bounds().max.z()});
+    }
+  }
+  return result;
+}
+
+auto outlines(const std::vector<const Footprint*>& footprints)
+{
+  return footprints | std::views::transform([](const auto* f) { return f->outline; })
+         | kdl::ranges::to<std::vector>();
+}
+
+/**
+ * The material that covers the most of the upright faces of the brushes that stand on a
+ * level face, such as walls, gable walls and rims, but unlike the slopes of a hollow
+ * roof.
+ */
+std::optional<std::string> wallMaterialName(const std::vector<const Brush*>& brushes)
+{
+  auto areas = std::map<std::string, double>{};
+  for (const auto* brush : brushes)
+  {
+    const auto& faces = brush->faces();
+    if (std::ranges::any_of(faces, [](const auto& face) {
+          return face.normal().z() < -1.0 + 1e-6;
+        }))
+    {
+      for (const auto& face : faces)
+      {
+        if (std::abs(face.normal().z()) < 1e-6)
+        {
+          areas[face.materialName()] += face.area();
+        }
+      }
+    }
+  }
+  return areas.empty()
+           ? std::nullopt
+           : std::optional{std::ranges::max_element(areas, {}, [](const auto& entry) {
+                             return entry.second;
+                           })->first};
+}
+
+} // namespace
+
+std::vector<std::vector<vm::vec2d>> computeSelectionOutlines(const Map& map)
+{
+  const auto footprints = selectionFootprints(map);
+  return fillFloorPlan(computeFloorPlan(
+    footprints | std::views::transform([](const auto& f) { return f.outline; })
+    | kdl::ranges::to<std::vector>()));
+}
+
+std::string selectionWallMaterialName(const Map& map)
+{
+  return wallMaterialName(
+           map.selection().allBrushes()
+           | std::views::transform([](const auto* node) { return &node->brush(); })
+           | kdl::ranges::to<std::vector>())
+    .value_or(map.currentMaterialName());
+}
+
+std::vector<RoofPlan> computeRoofPlans(const Map& map)
+{
+  constexpr auto Epsilon = vm::Cd::almost_zero();
+
+  const auto footprints = selectionFootprints(map);
+  const auto all = footprints | std::views::transform([](const auto& f) { return &f; })
+                   | kdl::ranges::to<std::vector>();
+
+  // a floor is a brush that another one stands on: it fills in the outline of a building
+  // that has no rooms, such as one with doorways that reach the top of its walls, but
+  // the roof doesn't rest on it
+  const auto isFloor = [&](const auto* floor) {
+    return std::ranges::any_of(all, [&](const auto* other) {
+      return std::abs(other->bottom - floor->top) < Epsilon
+             && floorPlanContains({floor->outline}, other->center());
+    });
+  };
+
+  auto result = std::vector<RoofPlan>{};
+  for (const auto& building : fillFloorPlan(computeFloorPlan(outlines(all))))
+  {
+    const auto isInBuilding = [&](const auto* f) {
+      return floorPlanContains({building}, f->center());
+    };
+    const auto walls = all | std::views::filter(isInBuilding)
+                       | std::views::filter(std::not_fn(isFloor))
+                       | kdl::ranges::to<std::vector>();
+    const auto floors = all | std::views::filter(isInBuilding)
+                        | std::views::filter(isFloor) | kdl::ranges::to<std::vector>();
+
+    // a point in every room, which is a hole between the walls
+    const auto rooms =
+      computeFloorPlan(outlines(walls))
+      | std::views::filter([](const auto& loop) { return signedArea(loop) < 0.0; })
+      | std::views::transform(
+        [](const auto& hole) { return besideWall(hole[0], hole[1], -1e-3); })
+      | kdl::ranges::to<std::vector>();
+
+    auto tops = walls | std::views::transform([](const auto* f) { return f->top; })
+                | kdl::ranges::to<std::vector>();
+    std::ranges::sort(tops, std::greater{});
+    tops.erase(
+      std::ranges::unique(
+        tops, [](const auto lhs, const auto rhs) { return lhs - rhs < Epsilon; })
+        .begin(),
+      tops.end());
+
+    // every part gets a roof at the top of its walls, from the highest part down, which
+    // stops at the walls of the higher parts
+    auto higher = std::vector<std::vector<vm::vec2d>>{};
+    for (const auto top : tops)
+    {
+      auto supports =
+        walls | std::views::filter([&](const auto* f) { return f->top > top - Epsilon; })
+        | kdl::ranges::to<std::vector>();
+      auto area = outlines(supports);
+      if (rooms.empty())
+      {
+        std::ranges::copy(outlines(floors), std::back_inserter(area));
+      }
+
+      for (auto& part : splitFloorPlan(
+             subtractFloorPlan(fillFloorPlan(computeFloorPlan(area)), higher)))
+      {
+        // a part that encloses no room, such as a chimney, isn't a building of its own
+        if (!rooms.empty() && std::ranges::none_of(rooms, [&](const auto& room) {
+              return floorPlanContains(part, room);
+            }))
+        {
+          continue;
+        }
+
+        // a wall that only partly stands against a higher part keeps its eaves, which
+        // run into the walls of that part
+        const auto isAgainstHigher = [&](const auto& start, const auto& end) {
+          return std::ranges::all_of(std::array{0.0, 0.49, 0.98}, [&](const auto t) {
+            return floorPlanContains(
+              higher,
+              besideWall(
+                vm::mix(start, end, vm::vec2d::fill(t)),
+                vm::mix(start, end, vm::vec2d::fill(t + 0.02)),
+                -1e-3));
+          });
+        };
+        auto fixedWalls = std::vector<bool>{};
+        for (const auto& loop : part)
+        {
+          for (size_t i = 0; i < loop.size(); ++i)
+          {
+            fixedWalls.push_back(isAgainstHigher(loop[i], loop[(i + 1) % loop.size()]));
+          }
+        }
+
+        const auto partWalls =
+          supports | std::views::filter([&](const auto* f) {
+            return floorPlanContains(part, f->center());
+          })
+          | std::views::transform([](const auto* f) { return f->brush; })
+          | kdl::ranges::to<std::vector>();
+
+        higher.insert(higher.end(), part.begin(), part.end());
+        result.push_back({
+          std::move(part),
+          top,
+          std::move(fixedWalls),
+          wallMaterialName(partWalls).value_or(map.currentMaterialName()),
+        });
+      }
+    }
+  }
+  return result;
+}
+
+bool addRoof(
+  Map& map,
+  const std::vector<RoofPlan>& plans,
+  const RoofShape& shape,
+  const std::optional<std::string>& groupName)
+{
+  const auto builder = BrushBuilder{
+    map.worldNode().mapFormat(),
+    map.worldBounds(),
+    map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes,
+    map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes};
+
+  return plans | std::views::transform([&](const auto& plan) {
+           return builder.createRoof(
+             plan.floorPlan,
+             plan.z,
+             shape,
+             map.currentMaterialName(),
+             plan.wallMaterialName,
+             plan.fixedWalls);
+         })
+         | kdl::fold | kdl::and_then([&](auto roofs) -> Result<void> {
+             std::erase_if(roofs, [](const auto& roof) { return roof.empty(); });
+             if (roofs.empty())
+             {
+               return Error{"Select the walls to put a roof on"};
+             }
+
+             // every roof gets a group of its own
+             auto transaction = Transaction{map, "Add Roof"};
+             auto roofNodes = std::vector<Node*>{};
+             for (auto& roof : roofs)
+             {
+               const auto addedNodes = addNodes(
+                 map,
+                 parentForNodes(map),
+                 roof | kdl::views::as_rvalue | std::views::transform([](auto brush) {
+                   return std::unique_ptr<Node>{
+                     std::make_unique<BrushNode>(std::move(brush))};
+                 }) | kdl::ranges::to<std::vector>());
+               if (addedNodes.empty())
+               {
+                 transaction.cancel();
+                 return Error{"Could not add roof to document"};
+               }
+               selectAndGroupNodes(map, addedNodes, groupName);
+               roofNodes.insert(
+                 roofNodes.end(),
+                 map.selection().nodes.begin(),
+                 map.selection().nodes.end());
+             }
+             deselectAll(map);
+             selectNodes(map, roofNodes);
+             if (!transaction.commit())
+             {
+               return Error{"Could not add roof to document"};
+             }
+             return kdl::void_success;
+           })
+         | kdl::if_error(
+           [&](auto e) { map.logger().error() << "Could not add roof: " << e.msg; })
          | kdl::is_success();
 }
 

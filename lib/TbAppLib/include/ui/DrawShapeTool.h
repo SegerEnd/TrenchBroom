@@ -46,6 +46,7 @@ public:
   std::optional<std::string> groupNameForCreatedBrushes() const;
 
 private:
+  void update(Result<std::vector<mdl::Brush>> result);
   void doBrushesWereCreated() override;
 
 private:

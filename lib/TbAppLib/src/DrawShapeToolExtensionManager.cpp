@@ -75,6 +75,12 @@ Result<std::vector<mdl::Brush>> DrawShapeToolExtensionManager::createBrushes(
   return currentExtension().createBrushes(bounds, m_parameters);
 }
 
+Result<std::vector<mdl::Brush>> DrawShapeToolExtensionManager::createBrushesForSelection(
+  const vm::bbox3d& bounds) const
+{
+  return currentExtension().createBrushesForSelection(bounds, m_parameters);
+}
+
 void DrawShapeToolExtensionManager::brushesWereCreated()
 {
   currentExtension().brushesWereCreated(m_parameters);

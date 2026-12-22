@@ -36,6 +36,7 @@
 #include "kd/range_utils.h"
 #include "kd/result.h"
 
+#include "vm/approx.h"
 #include "vm/bbox.h"
 
 #include <algorithm>
@@ -166,6 +167,32 @@ TEST_CASE("DrawShapeTool")
     CHECK_THAT(
       map.worldNode().defaultLayer()->children(),
       Catch::Matchers::RangeEquals(selectedNodes));
+  }
+
+  SECTION("applying the roof parameters follows the outline of the selection")
+  {
+    // two blocks that form an L
+    mdl::selectNodes(
+      map,
+      {addBrushNode(map, vm::bbox3d{{0, 0, 0}, {256, 96, 128}}),
+       addBrushNode(map, vm::bbox3d{{0, 0, 0}, {96, 256, 128}})});
+
+    const auto roofIndex = indexOfExtensionNamed(tool.extensionManager(), "Roof");
+    REQUIRE(tool.extensionManager().setCurrentExtensionIndex(roofIndex));
+
+    tool.extensionManager().applyParametersNotifier();
+
+    const auto& brushNodes = map.selection().allBrushes();
+    REQUIRE(!brushNodes.empty());
+    for (const auto* brushNode : brushNodes)
+    {
+      for (const auto& v : brushNode->brush().vertexPositions())
+      {
+        // nothing in the corner that the L leaves out
+        CHECK(!(v.x() > 96.0 + 1e-6 && v.y() > 96.0 + 1e-6));
+      }
+    }
+    CHECK(map.selectionBounds()->max.z() == vm::approx{128.0});
   }
 
   SECTION("applying the parameters keeps the selection if the shape has no brushes")

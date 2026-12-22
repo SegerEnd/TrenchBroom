@@ -194,6 +194,48 @@ void DrawShapeToolParameters::setHollowRoof(const bool hollowRoof)
   }
 }
 
+double DrawShapeToolParameters::roofPitch() const
+{
+  return m_roofPitch;
+}
+
+void DrawShapeToolParameters::setRoofPitch(const double roofPitch)
+{
+  if (roofPitch != m_roofPitch)
+  {
+    m_roofPitch = roofPitch;
+    parametersDidChangeNotifier();
+  }
+}
+
+double DrawShapeToolParameters::roofOverhang() const
+{
+  return m_roofOverhang;
+}
+
+void DrawShapeToolParameters::setRoofOverhang(const double roofOverhang)
+{
+  if (roofOverhang != m_roofOverhang)
+  {
+    m_roofOverhang = roofOverhang;
+    parametersDidChangeNotifier();
+  }
+}
+
+double DrawShapeToolParameters::roofRim() const
+{
+  return m_roofRim;
+}
+
+void DrawShapeToolParameters::setRoofRim(const double roofRim)
+{
+  if (roofRim != m_roofRim)
+  {
+    m_roofRim = roofRim;
+    parametersDidChangeNotifier();
+  }
+}
+
 mdl::RockType DrawShapeToolParameters::rockType() const
 {
   return m_rockType;

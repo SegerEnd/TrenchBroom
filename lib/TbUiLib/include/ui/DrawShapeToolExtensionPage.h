@@ -23,6 +23,15 @@
 
 #include "base/Notifier.h"
 
+#include <functional>
+
+class QPushButton;
+
+namespace tb::mdl
+{
+class Selection;
+}
+
 namespace tb::ui
 {
 class MapDocument;
@@ -40,6 +49,11 @@ public:
 
 protected:
   void addWidget(QWidget* widget);
+  /** Adds a button that is enabled when isEnabled returns true for the selection. */
+  QPushButton* addButton(
+    MapDocument& document,
+    const QString& text,
+    std::function<bool(const mdl::Selection&)> isEnabled);
   void addApplyButton(MapDocument& document);
 };
 

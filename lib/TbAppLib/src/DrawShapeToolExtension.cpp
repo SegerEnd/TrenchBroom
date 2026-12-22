@@ -29,6 +29,12 @@ DrawShapeToolExtension::DrawShapeToolExtension(MapDocument& document)
 
 DrawShapeToolExtension::~DrawShapeToolExtension() = default;
 
+Result<std::vector<mdl::Brush>> DrawShapeToolExtension::createBrushesForSelection(
+  const vm::bbox3d& bounds, const DrawShapeToolParameters& parameters) const
+{
+  return createBrushes(bounds, parameters);
+}
+
 void DrawShapeToolExtension::brushesWereCreated(DrawShapeToolParameters&) const {}
 
 } // namespace tb::ui

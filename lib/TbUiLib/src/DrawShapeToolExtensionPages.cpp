@@ -25,6 +25,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
+#include <QPushButton>
 #include <QRandomGenerator>
 #include <QSlider>
 #include <QSpinBox>
@@ -33,13 +34,17 @@
 
 #include "mdl/RockFormation.h"
 #include "mdl/RoofType.h"
+#include "mdl/Selection.h"
 #include "ui/BitmapButton.h"
 #include "ui/DrawShapeToolExtension.h"
 #include "ui/DrawShapeToolExtensionKind.h"
+#include "ui/DrawShapeToolExtensions.h"
 #include "ui/DrawShapeToolParameters.h"
 #include "ui/ViewConstants.h"
 
 #include "kd/ranges/to.h"
+
+#include "vm/scalar.h"
 
 #include <algorithm>
 #include <array>
@@ -109,6 +114,8 @@ QString roofTypeName(const mdl::RoofType type)
     return QObject::tr("Barrel");
   case mdl::RoofType::Dome:
     return QObject::tr("Dome");
+  case mdl::RoofType::Flat:
+    return QObject::tr("Flat");
   }
 
   return {};
@@ -482,6 +489,7 @@ DrawShapeToolRoofShapeExtensionPage::DrawShapeToolRoofShapeExtensionPage(
   MapDocument& document, DrawShapeToolParameters& parameters, QWidget* parent)
   : DrawShapeToolExtensionPage{parent}
   , m_parameters{parameters}
+  , m_roofAdder{document, parameters}
 {
   auto* typeBox = new QComboBox{};
   for (const auto type : mdl::RoofTypes)
@@ -502,6 +510,38 @@ DrawShapeToolRoofShapeExtensionPage::DrawShapeToolRoofShapeExtensionPage(
   auto* thicknessLabel = new QLabel{tr("Thickness: ")};
   auto* thicknessBox = new QDoubleSpinBox{};
   thicknessBox->setRange(1, 128);
+
+  auto* pitchLabel = new QLabel{tr("Pitch: ")};
+  auto* pitchBox = new QComboBox{};
+  // these keep the corners of a roof on the grid if its walls are on a grid of 8
+  for (const auto rise : {4, 6, 8, 12, 16})
+  {
+    const auto pitch = rise / 8.0;
+    pitchBox->addItem(
+      QString{"%1:8 (%2°)"}.arg(rise).arg(std::round(vm::to_degrees(std::atan(pitch)))),
+      pitch);
+  }
+  pitchBox->setToolTip(tr(
+    "How steep a roof that is added to walls is: how much it rises for every 8 units "
+    "it goes inward."));
+  pitchLabel->setToolTip(pitchBox->toolTip());
+
+  auto* overhangLabel = new QLabel{tr("Overhang: ")};
+  auto* overhangBox = new QDoubleSpinBox{};
+  overhangBox->setRange(0.0, 128.0);
+  overhangBox->setDecimals(0);
+  overhangBox->setSingleStep(8.0);
+  overhangBox->setToolTip(tr("How far the eaves stick out past the walls."));
+  overhangLabel->setToolTip(overhangBox->toolTip());
+
+  auto* rimLabel = new QLabel{tr("Rim: ")};
+  auto* rimBox = new QDoubleSpinBox{};
+  rimBox->setRange(0.0, 256.0);
+  rimBox->setDecimals(0);
+  rimBox->setSingleStep(8.0);
+  rimBox->setToolTip(
+    tr("How high the rim around a flat roof that is added to walls is."));
+  rimLabel->setToolTip(rimBox->toolTip());
 
   connect(
     typeBox,
@@ -527,6 +567,23 @@ DrawShapeToolRoofShapeExtensionPage::DrawShapeToolRoofShapeExtensionPage(
     QOverload<double>::of(&QDoubleSpinBox::valueChanged),
     this,
     [&](const auto thickness) { m_parameters.setThickness(thickness); });
+  connect(
+    pitchBox,
+    QOverload<int>::of(&QComboBox::currentIndexChanged),
+    this,
+    [=, this](const int index) {
+      m_parameters.setRoofPitch(pitchBox->itemData(index).toDouble());
+    });
+  connect(
+    overhangBox,
+    QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+    this,
+    [&](const auto overhang) { m_parameters.setRoofOverhang(overhang); });
+  connect(
+    rimBox,
+    QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+    this,
+    [&](const auto rim) { m_parameters.setRoofRim(rim); });
 
   addWidget(typeBox);
   addWidget(directionLabel);
@@ -534,6 +591,22 @@ DrawShapeToolRoofShapeExtensionPage::DrawShapeToolRoofShapeExtensionPage(
   addWidget(hollowCheckBox);
   addWidget(thicknessLabel);
   addWidget(thicknessBox);
+  addWidget(pitchLabel);
+  addWidget(pitchBox);
+  addWidget(overhangLabel);
+  addWidget(overhangBox);
+  addWidget(rimLabel);
+  addWidget(rimBox);
+
+  // walls in a group count, too
+  auto* addRoofButton = addButton(document, tr("Add Roof"), [](const auto& selection) {
+    return !selection.allBrushes().empty();
+  });
+  addRoofButton->setToolTip(tr(
+    "Puts a roof on top of the selected walls. While the roof stays selected, it "
+    "changes with the options."));
+  connect(addRoofButton, &QPushButton::clicked, this, [&]() { m_roofAdder.addRoof(); });
+
   addApplyButton(document);
 
   m_notifierConnection += m_parameters.parametersDidChangeNotifier.connect([=, this]() {
@@ -542,11 +615,22 @@ DrawShapeToolRoofShapeExtensionPage::DrawShapeToolRoofShapeExtensionPage(
     typeBox->setCurrentIndex(typeBox->findData(int(type)));
     directionBox->setCurrentIndex(
       direction ? int(stairDirectionToIndex(*direction)) + 1 : 0);
+    const auto isFlat = type == mdl::RoofType::Flat;
     directionLabel->setEnabled(!mdl::risesFromAllSides(type));
     directionBox->setEnabled(!mdl::risesFromAllSides(type));
+    // a flat roof is always a slab
+    hollowCheckBox->setEnabled(!isFlat);
     hollowCheckBox->setChecked(m_parameters.hollowRoof());
-    thicknessBox->setEnabled(m_parameters.hollowRoof());
+    thicknessBox->setEnabled(m_parameters.hollowRoof() || isFlat);
     thicknessBox->setValue(m_parameters.thickness());
+    // a flat roof has a rim where other roofs have a pitch
+    pitchLabel->setVisible(!isFlat);
+    pitchBox->setVisible(!isFlat);
+    pitchBox->setCurrentIndex(pitchBox->findData(m_parameters.roofPitch()));
+    overhangBox->setValue(m_parameters.roofOverhang());
+    rimLabel->setVisible(isFlat);
+    rimBox->setVisible(isFlat);
+    rimBox->setValue(m_parameters.roofRim());
   });
 }
 

@@ -38,7 +38,9 @@
 #include "vm/mat_ext.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -454,20 +456,157 @@ std::vector<vm::vec2d> roofProfile(const RoofType type)
              return vm::vec2d{1.0 - std::cos(angle), std::sin(angle)};
            })
            | kdl::ranges::to<std::vector>();
+  case RoofType::Flat:
+    return {{0, 0}, {1, 0}};
   }
   return {};
 }
 
-/** How fast a wall moves inward: walls that a roof does not rise from become gables. */
-double roofWallSpeed(const RoofType type, const vm::vec2d& inward, const vm::vec2d& rise)
+/** Whether the wall with the given index is one of the given walls. */
+bool isFixed(const std::vector<bool>& fixedWalls, const size_t i)
 {
-  if (risesFromAllSides(type))
+  return i < fixedWalls.size() && fixedWalls[i];
+}
+
+/**
+ * Moves every wall of a floor plan outward by the given distance, or inward if it is
+ * negative, except for the fixed walls. Fails if a wall would shrink to nothing or turn
+ * around because the floor plan is too narrow.
+ */
+Result<std::vector<std::vector<vm::vec2d>>> moveWalls(
+  const std::vector<std::vector<vm::vec2d>>& loops,
+  const double distance,
+  const std::vector<bool>& fixedWalls = {})
+{
+  auto result = std::vector<std::vector<vm::vec2d>>{};
+  auto i = size_t(0);
+  for (const auto& loop : loops)
   {
-    return 1.0;
+    const auto n = loop.size();
+    const auto outward = [&](const size_t k) {
+      const auto direction = vm::normalize(loop[(k + 1) % n] - loop[k]);
+      return vm::vec2d{direction.y(), -direction.x()};
+    };
+    const auto distanceOf = [&](const size_t k) {
+      return isFixed(fixedWalls, i + k) ? 0.0 : distance;
+    };
+
+    // every corner moves to where the walls before and after it meet
+    auto moved = std::vector<vm::vec2d>{};
+    for (size_t k = 0; k < n; ++k)
+    {
+      const auto a = outward((k + n - 1) % n);
+      const auto b = outward(k);
+      const auto da = distanceOf((k + n - 1) % n);
+      const auto db = distanceOf(k);
+      const auto det = a.x() * b.y() - a.y() * b.x();
+      moved.push_back(
+        loop[k] + vm::vec2d{da * b.y() - db * a.y(), db * a.x() - da * b.x()} / det);
+    }
+    for (size_t k = 0; k < n; ++k)
+    {
+      if (
+        vm::dot(moved[(k + 1) % n] - moved[k], loop[(k + 1) % n] - loop[k])
+        <= vm::Cd::almost_zero())
+      {
+        return Error{"The floor plan is too narrow for the overhang or the rim"};
+      }
+    }
+    result.push_back(std::move(moved));
+    i += n;
   }
-  const auto along = vm::dot(inward, rise);
-  const auto risesFromWall = type == RoofType::Shed ? along > 0.5 : std::abs(along) > 0.5;
-  return risesFromWall ? 1.0 : 0.0;
+  return result;
+}
+
+/**
+ * Returns how fast every wall of a floor plan moves inward. The walls that a roof doesn't
+ * rise from don't move and become gables. A shed roof rises from the walls that face the
+ * direction, and a gable roof has a gable at the end of every wing. Without a direction,
+ * a roof rises at right angles to the longest wall, so that it follows a turned building,
+ * and only wings that are longer than they are wide end in a gable.
+ */
+std::vector<double> roofWallSpeeds(
+  const RoofType type,
+  const std::vector<std::vector<vm::vec2d>>& loops,
+  const std::optional<vm::vec3d>& direction)
+{
+  contract_pre(!direction || direction->z() == 0.0);
+
+  auto walls = std::vector<vm::vec2d>{};
+  for (const auto& loop : loops)
+  {
+    for (size_t i = 0; i < loop.size(); ++i)
+    {
+      walls.push_back(loop[(i + 1) % loop.size()] - loop[i]);
+    }
+  }
+  const auto longest = std::ranges::max(
+    walls | std::views::transform([](const auto& w) { return vm::length(w); }));
+
+  // either way works, so rise towards +Y, or towards +X if the wall runs along Y; of
+  // equally long walls, the one that rises most towards +Y and then +X wins, so that it
+  // doesn't matter where a loop starts
+  auto rise = vm::vec2d{0, 0};
+  for (const auto& wall : walls)
+  {
+    if (vm::length(wall) > longest - 1e-6)
+    {
+      auto r = vm::normalize(vm::vec2d{-wall.y(), wall.x()});
+      r = r.y() < -1e-9 || (r.y() < 1e-9 && r.x() < 0.0) ? -r : r;
+      if (r.y() > rise.y() + 1e-9 || (r.y() > rise.y() - 1e-9 && r.x() > rise.x()))
+      {
+        rise = r;
+      }
+    }
+  }
+  rise = direction ? direction->xy() : rise;
+
+  auto result = std::vector<double>{};
+  for (const auto& loop : loops)
+  {
+    for (size_t i = 0; i < loop.size(); ++i)
+    {
+      const auto& start = loop[i];
+      const auto& end = loop[(i + 1) % loop.size()];
+      const auto before = start - loop[(i + loop.size() - 1) % loop.size()];
+      const auto wall = end - start;
+      const auto after = loop[(i + 2) % loop.size()] - end;
+      const auto inward = vm::normalize(vm::vec2d{-wall.y(), wall.x()});
+      const auto across = std::abs(vm::dot(inward, rise)) < 0.5;
+
+      // the outline turns around at the end of a wing
+      const auto isWingEnd =
+        vm::dot(vm::normalize(before), vm::normalize(after)) < -1.0 + 1e-6
+        && before.x() * wall.y() - before.y() * wall.x() > 0.0;
+      const auto narrowness =
+        std::min(vm::length(before), vm::length(after)) - vm::length(wall);
+
+      auto isGable = false;
+      if (type == RoofType::Shed)
+      {
+        isGable = vm::dot(inward, rise) <= 0.5;
+      }
+      else if (!risesFromAllSides(type))
+      {
+        isGable =
+          isWingEnd
+          && (direction ? across : narrowness > 1e-6 || (narrowness > -1e-6 && across));
+      }
+      result.push_back(isGable ? 0.0 : 1.0);
+    }
+  }
+  return result;
+}
+
+/** The time at which the last band ends. */
+double roofTop(const std::vector<RoofBand>& bands)
+{
+  auto result = 0.0;
+  for (const auto& band : bands)
+  {
+    result = std::max(result, band.corners[2].z());
+  }
+  return result;
 }
 
 /**
@@ -477,17 +616,10 @@ double roofWallSpeed(const RoofType type, const vm::vec2d& inward, const vm::vec
 std::vector<std::vector<vm::vec3d>> makeRoofSlopes(
   const std::vector<RoofBand>& bands,
   const std::vector<vm::vec2d>& profile,
+  const double top,
   const double bottom,
   const double height)
 {
-  if (bands.empty())
-  {
-    return {};
-  }
-
-  const auto top = std::ranges::max(
-    bands | std::views::transform([](const auto& band) { return band.corners[2].z(); }));
-
   auto result = std::vector<std::vector<vm::vec3d>>{};
   for (const auto& band : bands)
   {
@@ -519,32 +651,44 @@ std::vector<std::vector<vm::vec3d>> makeRoofSlopes(
 }
 
 /**
- * Returns the space between the floor and the slopes of a roof, after lowering the slopes
- * by the given depth. It is convex because the floor is and every profile gets flatter
- * towards the top.
+ * Returns the space between the given height and a slope of a roof, after lowering the
+ * slope by the given depth.
  */
 Polyhedron3 makeSpaceBelow(
-  const std::vector<vm::vec3d>& floor,
-  const std::vector<std::vector<vm::vec3d>>& slopes,
-  const double depth)
+  const std::vector<vm::vec3d>& slope, const double z, const double depth)
 {
-  auto points = floor;
-  for (const auto& point : slopes | std::views::join)
+  auto points = std::vector<vm::vec3d>{};
+  for (const auto& point : slope)
   {
     points.push_back(point - vm::vec3d{0, 0, depth});
+    points.push_back(vm::vec3d{point.xy(), z});
   }
   return Polyhedron3{std::move(points)};
 }
 
 /**
- * Returns the slopes of a hollow roof with the given vertical thickness, and walls that
- * close its gables below the slopes. A gable is a wall of the floor that doesn't move.
+ * Merges the parts of a roof over a convex floor plan into one, so that the roof consists
+ * of fewer brushes. That is possible because every profile gets flatter towards the top.
  */
-std::vector<Polyhedron3> makeHollowRoof(
-  const std::vector<vm::vec3d>& floor,
-  const std::vector<double>& speeds,
-  const std::vector<std::vector<vm::vec3d>>& slopes,
-  const double thickness)
+std::vector<Polyhedron3> mergeIfConvex(
+  std::vector<Polyhedron3> parts, const bool isConvex)
+{
+  if (!isConvex || parts.size() < 2)
+  {
+    return parts;
+  }
+  auto points = std::vector<vm::vec3d>{};
+  for (const auto& part : parts)
+  {
+    const auto positions = part.vertexPositions();
+    points.insert(points.end(), positions.begin(), positions.end());
+  }
+  return {Polyhedron3{std::move(points)}};
+}
+
+/** Returns the slopes of a hollow roof with the given vertical thickness. */
+std::vector<Polyhedron3> makeSlabs(
+  const std::vector<std::vector<vm::vec3d>>& slopes, const double thickness)
 {
   auto result = std::vector<Polyhedron3>{};
   for (const auto& slope : slopes)
@@ -556,31 +700,110 @@ std::vector<Polyhedron3> makeHollowRoof(
     }
     result.emplace_back(std::move(points));
   }
+  return result;
+}
 
-  // the space within the thickness of a wall
-  const auto inside = [&](const size_t i) {
-    const auto direction = floor[(i + 1) % floor.size()] - floor[i];
-    const auto inward = vm::normalize(vm::cross(vm::vec3d{0, 0, 1}, direction));
-    return vm::plane3d{floor[i] + inward * thickness, inward};
-  };
+/**
+ * Returns the walls that close the gables of a hollow roof with the given vertical
+ * thickness, on the walls of the building, between the given height and the given
+ * slopes. A gable is a wall of the floor plan that doesn't move, and a fixed wall needs
+ * none because it stands against a higher part of the building.
+ */
+std::vector<Polyhedron3> makeGableWalls(
+  const std::vector<std::vector<vm::vec2d>>& loops,
+  const std::vector<double>& speeds,
+  const std::vector<bool>& fixedWalls,
+  const std::vector<std::vector<vm::vec3d>>& slopes,
+  const double z,
+  const double thickness,
+  const bool isConvex)
+{
+  auto result = std::vector<Polyhedron3>{};
 
-  for (size_t i = 0; i < floor.size(); ++i)
+  // the walls below the gables end at the bisectors of their corners, so that they
+  // neither overlap nor leave gaps where they meet
+  auto i = size_t(0);
+  for (const auto& loop : loops)
   {
-    if (speeds[i] == 0.0)
+    const auto direction = [&](const size_t k) {
+      return vm::normalize(loop[(k + 1) % loop.size()] - loop[k % loop.size()]);
+    };
+    for (size_t k = 0; k < loop.size(); ++k, ++i)
     {
-      auto& wall = result.emplace_back(makeSpaceBelow(floor, slopes, thickness));
-      wall.clip(inside(i));
-      for (size_t j = 0; j < i; ++j)
+      if (speeds[i] != 0.0 || isFixed(fixedWalls, i))
       {
-        if (speeds[j] == 0.0)
+        continue;
+      }
+
+      const auto start = vm::vec3d{loop[k], z};
+      const auto end = vm::vec3d{loop[(k + 1) % loop.size()], z};
+      const auto inward = vm::vec3d{-direction(k).y(), direction(k).x(), 0};
+      const auto startBisector = direction(k + loop.size() - 1) + direction(k);
+      const auto endBisector = direction(k) + direction(k + 1);
+      const auto planes = std::array{
+        vm::plane3d{start, -inward},
+        vm::plane3d{start + inward * thickness, inward},
+        vm::plane3d{start, -vm::normalize(vm::vec3d{startBisector, 0})},
+        vm::plane3d{end, vm::normalize(vm::vec3d{endBisector, 0})}};
+
+      auto parts = std::vector<Polyhedron3>{};
+      for (const auto& slope : slopes)
+      {
+        // rounding errors can leave a sliver of a slope with no space below it
+        auto part = makeSpaceBelow(slope, z, thickness);
+        if (part.polyhedron() && std::ranges::none_of(planes, [&](const auto& plane) {
+              return part.clip(plane).empty();
+            }))
         {
-          // walls must not overlap in the corners
-          wall.clip(inside(j).flip());
+          parts.push_back(std::move(part));
         }
+      }
+      for (auto& part : mergeIfConvex(std::move(parts), isConvex))
+      {
+        result.push_back(std::move(part));
       }
     }
   }
   return result;
+}
+
+/**
+ * Returns a rim of the given thickness around the edge of a floor plan, except along the
+ * fixed walls, between the given heights. Its pieces meet at the bisectors of the
+ * corners.
+ */
+Result<std::vector<Polyhedron3>> makeRim(
+  const std::vector<std::vector<vm::vec2d>>& loops,
+  const std::vector<bool>& fixedWalls,
+  const double thickness,
+  const double bottom,
+  const double top)
+{
+  return moveWalls(loops, -thickness, fixedWalls)
+         | kdl::transform([&](const auto& insides) {
+             auto result = std::vector<Polyhedron3>{};
+             auto i = size_t(0);
+             for (size_t l = 0; l < loops.size(); ++l)
+             {
+               const auto& [loop, inside] = std::tie(loops[l], insides[l]);
+               for (size_t k = 0; k < loop.size(); ++k, ++i)
+               {
+                 if (isFixed(fixedWalls, i))
+                 {
+                   continue;
+                 }
+                 const auto next = (k + 1) % loop.size();
+                 auto points = std::vector<vm::vec3d>{};
+                 for (const auto& point : {loop[k], loop[next], inside[next], inside[k]})
+                 {
+                   points.emplace_back(point, bottom);
+                   points.emplace_back(point, top);
+                 }
+                 result.emplace_back(std::move(points));
+               }
+             }
+             return result;
+           });
 }
 
 /**
@@ -598,8 +821,23 @@ Result<Brush> alignMaterialToSlopes(Brush brush)
       continue;
     }
 
+    const auto bottom = std::ranges::min(
+      face.vertexPositions(), {}, [](const auto& position) { return position.z(); });
+
+    // turn the material so that one of its axes runs along the eaves, as the UV rotate
+    // tool does when it snaps to an edge
+    const auto toFace = face.toUvCoordSystemMatrix(vm::vec2f{0, 0}, vm::vec2f{1, 1});
+    const auto eaves = bottom + vm::cross(normal, vm::vec3d{0, 0, 1});
+    auto uvAttributes = face.uvAttributes();
+    uvAttributes.rotation =
+      face.measureUvAngle(vm::vec2f{toFace * bottom}, vm::vec2f{toFace * eaves});
+    if (const auto result = face.setUvAttributes(uvAttributes); result.is_error())
+    {
+      return Error{"Cannot align material to slope"};
+    }
+
+    // a quarter turn keeps that, so one of the four turns runs down the slope
     const auto down = normal * normal.z() - vm::vec3d{0, 0, 1};
-    // a quarter turn changes the angle by 90 degrees, so one of the four is within 60
     for (size_t i = 0; i < 3 && vm::dot(face.vAxis(), down) < 0.5 * vm::length(down); ++i)
     {
       if (const auto result = face.rotateUv(90.0f); result.is_error())
@@ -608,9 +846,7 @@ Result<Brush> alignMaterialToSlopes(Brush brush)
       }
     }
 
-    const auto bottom = std::ranges::min(
-      face.vertexPositions(), {}, [](const auto& position) { return position.z(); });
-    auto uvAttributes = face.uvAttributes();
+    uvAttributes = face.uvAttributes();
     uvAttributes.offset[1] -= face.uvCoords(bottom).y() * face.textureSize().y();
     if (const auto result = face.setUvAttributes(uvAttributes); result.is_error())
     {
@@ -618,6 +854,147 @@ Result<Brush> alignMaterialToSlopes(Brush brush)
     }
   }
   return brush;
+}
+
+/** Whether the floor plan is a single loop that only turns left. */
+bool isConvex(const std::vector<std::vector<vm::vec2d>>& loops)
+{
+  if (loops.size() != 1)
+  {
+    return false;
+  }
+  const auto& loop = loops.front();
+  return std::ranges::all_of(std::views::iota(size_t(0), loop.size()), [&](const auto i) {
+    const auto before = loop[i] - loop[(i + loop.size() - 1) % loop.size()];
+    const auto after = loop[(i + 1) % loop.size()] - loop[i];
+    return before.x() * after.y() - before.y() * after.x() >= 0.0;
+  });
+}
+
+/** Gives the upright faces of a brush the given material. */
+Brush paintUprightFaces(Brush brush, const std::string& materialName)
+{
+  for (auto& face : brush.faces())
+  {
+    if (std::abs(face.normal().z()) < 1e-6)
+    {
+      face.setMaterialName(materialName);
+    }
+  }
+  return brush;
+}
+
+/**
+ * Creates a roof whose eaves run along a floor plan, the walls of the building moved
+ * outward by the overhang except for the fixed walls, and that rises from the walls that
+ * move. The given function returns the bottom of the roof and how much higher its top is,
+ * by how far the top is from the eaves and by how much of that height the roof rises from
+ * the eaves to the walls.
+ */
+Result<std::vector<Brush>> createRoofOnFloorPlan(
+  const BrushBuilder& builder,
+  const std::vector<std::vector<vm::vec2d>>& loops,
+  const std::vector<std::vector<vm::vec2d>>& walls,
+  const std::vector<double>& speeds,
+  const std::vector<bool>& fixedWalls,
+  const RoofShape& shape,
+  const std::function<std::array<double, 2>(double, double)>& heights,
+  const std::string& materialName,
+  const std::string& wallMaterialName)
+{
+  return computeRoofBands(loops, speeds) | kdl::and_then([&](const auto& bands) {
+           // the roof above the walls keeps its profile, and the eaves, this fraction of
+           // the way to the top, continue it at its pitch
+           const auto top = roofTop(bands);
+           const auto out = top > 0.0 ? std::min(shape.overhang / top, 1.0) : 0.0;
+           auto profile = roofProfile(shape.type);
+           const auto rise = out * profile.back().y();
+           for (auto& point : profile)
+           {
+             point = vm::vec2d{out, rise} + point * (1.0 - out);
+           }
+           profile.insert(profile.begin(), vm::vec2d{0, 0});
+           profile.erase(
+             std::ranges::unique(profile, {}, [](const auto& p) { return p.x(); })
+               .begin(),
+             profile.end());
+           const auto [bottom, height] = heights(top, rise);
+           const auto wallTop = bottom + height * rise;
+
+           // a flat roof is a slab, or a block without a thickness
+           const auto isFlat = shape.type == RoofType::Flat;
+           const auto eave = shape.thickness.value_or(isFlat ? height : 0.0);
+           const auto slopes = makeRoofSlopes(bands, profile, top, bottom + eave, height);
+           const auto hangsOver = [&](const auto& slope) {
+             return !isFlat && std::ranges::all_of(slope, [&](const auto& point) {
+               return point.z() <= wallTop + eave + 1e-6;
+             });
+           };
+           const auto overWalls = slopes | std::views::filter(std::not_fn(hangsOver))
+                                  | kdl::ranges::to<std::vector>();
+           const auto convex = isConvex(loops);
+
+           auto roof = std::vector<Polyhedron3>{};
+           auto gableWalls = std::vector<Polyhedron3>{};
+           if (shape.thickness && !isFlat)
+           {
+             roof = makeSlabs(slopes, *shape.thickness);
+             gableWalls = makeGableWalls(
+               walls, speeds, fixedWalls, overWalls, wallTop, *shape.thickness, convex);
+           }
+           else
+           {
+             roof = mergeIfConvex(
+               overWalls | std::views::transform([&](const auto& slope) {
+                 return makeSpaceBelow(slope, wallTop, 0.0);
+               }) | kdl::ranges::to<std::vector>(),
+               convex);
+             for (const auto& slope : slopes | std::views::filter(hangsOver))
+             {
+               roof.push_back(makeSpaceBelow(slope, bottom, 0.0));
+             }
+           }
+
+           auto rim = isFlat && shape.thickness && height > 0.0
+                        ? makeRim(
+                            loops,
+                            fixedWalls,
+                            *shape.thickness,
+                            bottom + eave,
+                            bottom + eave + height)
+                        : Result<std::vector<Polyhedron3>>{std::vector<Polyhedron3>{}};
+           return std::move(rim) | kdl::and_then([&](auto rimParts) {
+                    gableWalls.insert(gableWalls.end(), rimParts.begin(), rimParts.end());
+
+                    // the upright faces of a solid roof, such as its gable ends, are
+                    // walls, too
+                    const auto toBrushes = [&](
+                                             const auto& parts,
+                                             const std::string& material,
+                                             const std::string& uprightMaterial) {
+                      // Skip parts that are degenerate mid-drag
+                      return parts | std::views::filter([](const auto& p) {
+                               return p.polyhedron();
+                             })
+                             | std::views::transform([&](const auto& polyhedron) {
+                                 return builder.createBrush(polyhedron, material)
+                                        | kdl::and_then(alignMaterialToSlopes)
+                                        | kdl::transform([&](auto brush) {
+                                            return paintUprightFaces(
+                                              std::move(brush), uprightMaterial);
+                                          });
+                               });
+                    };
+                    const auto isSolid = !shape.thickness || isFlat;
+                    return kdl::views::concat(
+                             toBrushes(
+                               roof,
+                               materialName,
+                               isSolid ? wallMaterialName : materialName),
+                             toBrushes(gableWalls, wallMaterialName, wallMaterialName))
+                           | kdl::fold;
+                  });
+         });
 }
 
 auto setZ(const std::vector<vm::vec2d>& vertices, const double z)
@@ -1177,13 +1554,11 @@ Result<std::vector<Brush>> BrushBuilder::createRockFormation(
 
 Result<std::vector<Brush>> BrushBuilder::createRoof(
   const vm::bbox3d& bounds,
-  const RoofType type,
-  const std::optional<double> thickness,
-  const std::optional<vm::vec3d>& direction,
-  const std::string& materialName) const
+  const RoofShape& shape,
+  const std::vector<std::vector<vm::vec2d>>& floorPlan,
+  const std::string& materialName,
+  const std::string& wallMaterialName) const
 {
-  contract_pre(!direction || direction->z() == 0.0);
-
   const auto size = bounds.size();
   if (size.x() <= 0.0 || size.y() <= 0.0)
   {
@@ -1191,37 +1566,74 @@ Result<std::vector<Brush>> BrushBuilder::createRoof(
   }
 
   const auto& [min, max] = bounds;
-  const auto plan = std::vector<vm::vec2d>{
-    {min.x(), min.y()}, {max.x(), min.y()}, {max.x(), max.y()}, {min.x(), max.y()}};
-  const auto inward = std::vector<vm::vec2d>{{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
+  const auto eaves = floorPlan.empty() ? std::vector<std::vector<vm::vec2d>>{{
+                                           {min.x(), min.y()},
+                                           {max.x(), min.y()},
+                                           {max.x(), max.y()},
+                                           {min.x(), max.y()},
+                                         }}
+                                       : floorPlan;
 
-  // By default, the ridge runs along the longer side
-  const auto rise = direction ? direction->xy()
-                              : (size.x() < size.y() ? vm::vec2d{1, 0} : vm::vec2d{0, 1});
-  const auto speeds = inward | std::views::transform([&](const auto& normal) {
-                        return roofWallSpeed(type, normal, rise);
-                      })
-                      | kdl::ranges::to<std::vector>();
+  auto fitted = shape;
+  if (
+    shape.thickness
+    && (*shape.thickness >= size.z() || *shape.thickness * 2.0 >= std::min(size.x(), size.y())))
+  {
+    fitted.thickness = std::nullopt;
+  }
+  // the walls are the overhang inside the eaves, unless they don't fit
+  auto walls = eaves;
+  moveWalls(eaves, -shape.overhang)
+    | kdl::transform([&](auto moved) { walls = std::move(moved); })
+    | kdl::transform_error([&](auto) { fitted.overhang = 0.0; });
 
-  const auto isHollow =
-    thickness && *thickness < size.z() && *thickness * 2.0 < std::min(size.x(), size.y());
-  const auto eave = isHollow ? *thickness : 0.0;
+  return createRoofOnFloorPlan(
+    *this,
+    eaves,
+    walls,
+    roofWallSpeeds(shape.type, walls, shape.direction),
+    {},
+    fitted,
+    [&](double, double) {
+      return std::array{min.z(), size.z() - fitted.thickness.value_or(0.0)};
+    },
+    materialName,
+    wallMaterialName);
+}
 
-  return computeRoofBands({plan}, speeds) | kdl::and_then([&](const auto& bands) {
-           const auto floor = setZ(plan, min.z());
-           const auto slopes =
-             makeRoofSlopes(bands, roofProfile(type), min.z() + eave, size.z() - eave);
-           const auto parts = isHollow ? makeHollowRoof(floor, speeds, slopes, eave)
-                                       : std::vector{makeSpaceBelow(floor, slopes, 0.0)};
+Result<std::vector<Brush>> BrushBuilder::createRoof(
+  const std::vector<std::vector<vm::vec2d>>& floorPlan,
+  const double z,
+  const RoofShape& shape,
+  const std::string& materialName,
+  const std::string& wallMaterialName,
+  const std::vector<bool>& fixedWalls) const
+{
+  // a roof doesn't rise from a wall that stands against a higher part of the building
+  auto speeds = roofWallSpeeds(shape.type, floorPlan, shape.direction);
+  contract_pre(fixedWalls.empty() || fixedWalls.size() == speeds.size());
+  for (size_t i = 0; i < fixedWalls.size(); ++i)
+  {
+    speeds[i] = fixedWalls[i] ? 0.0 : speeds[i];
+  }
 
-           // Skip parts that are degenerate mid-drag
-           return parts | std::views::filter([](const auto& p) { return p.polyhedron(); })
-                  | std::views::transform([&](const auto& polyhedron) {
-                      return createBrush(polyhedron, materialName)
-                             | kdl::and_then(alignMaterialToSlopes);
-                    })
-                  | kdl::fold;
-         });
+  return moveWalls(floorPlan, shape.overhang, fixedWalls)
+         | kdl::and_then([&](const auto& eaves) {
+             return createRoofOnFloorPlan(
+               *this,
+               eaves,
+               floorPlan,
+               speeds,
+               fixedWalls,
+               shape,
+               [&](const double top, const double rise) {
+                 const auto height =
+                   shape.type == RoofType::Flat ? shape.rim : shape.pitch * top;
+                 return std::array{z - height * rise, height};
+               },
+               materialName,
+               wallMaterialName);
+           });
 }
 
 Result<Brush> BrushBuilder::createBrush(

@@ -22,6 +22,7 @@
 #include <QWidget>
 
 #include "ui/DrawShapeToolExtensionPage.h"
+#include "ui/DrawShapeToolExtensions.h"
 
 #include <vector>
 
@@ -148,6 +149,7 @@ public:
 
 private:
   DrawShapeToolParameters& m_parameters;
+  RoofAdder m_roofAdder;
 
   Q_OBJECT
 };

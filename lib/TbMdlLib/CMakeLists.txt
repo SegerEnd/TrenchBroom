@@ -58,6 +58,7 @@ target_sources(TbMdlLib
     ${CMAKE_CURRENT_SOURCE_DIR}/src/EnvironmentConfig.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ExportOptions.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/FgdParser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/FloorPlan.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/GameConfig.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/GameEngineConfig.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/GameEngineProfile.cpp
