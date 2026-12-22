@@ -32,8 +32,13 @@
 
 #include "vm/approx.h"
 #include "vm/constants.h"
+#include "vm/ray.h"
 
+#include <algorithm>
+#include <cmath>
+#include <optional>
 #include <string>
+#include <tuple>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -767,6 +772,267 @@ TEST_CASE("BrushBuilder")
             CHECK(sphere.faceCount() == 80u);
           })
         | kdl::transform_error([](const auto& e) { FAIL(e); });
+    }
+  }
+
+  SECTION("createRoof")
+  {
+    const auto mapFormat = GENERATE(MapFormat::Standard, MapFormat::Valve);
+    const auto builder = BrushBuilder{mapFormat, worldBounds};
+
+    // roofs sit on walls, so the bounds are neither centered nor at z=0
+    const auto bounds = vm::bbox3d{{32, -64, 96}, {288, 128, 208}};
+    const auto center = bounds.center();
+    const auto createRoof = [&](const auto&... args) {
+      return builder.createRoof(args..., "someName") | kdl::value();
+    };
+
+    // The height of the roof above the bottom of the bounds, at an offset from the center
+    const auto heightAt = [&](const auto& brushes, const double x, const double y) {
+      const auto ray = vm::ray3d{{center.x() + x, center.y() + y, 1024}, {0, 0, -1}};
+      auto result = 0.0;
+      for (const auto& brush : brushes)
+      {
+        for (const auto& face : brush.faces())
+        {
+          if (const auto distance = face.intersectWithRay(ray))
+          {
+            result = std::max(result, 1024.0 - *distance - bounds.min.z());
+          }
+        }
+      }
+      return result;
+    };
+
+    SECTION("Solid roofs are a single brush")
+    {
+      const auto type = GENERATE(from_range(RoofTypes));
+      CAPTURE(type);
+
+      const auto roof = createRoof(bounds, type, std::nullopt, std::nullopt);
+      CHECK(roof.size() == 1);
+      CHECK(getMergedBounds(roof) == bounds);
+    }
+
+    SECTION("Slopes")
+    {
+      const auto thickness = GENERATE(std::optional<double>{}, std::optional{16.0});
+      const auto eave = thickness.value_or(0.0);
+      const auto halfway = vm::approx{(112.0 + eave) / 2.0};
+      CAPTURE(thickness);
+
+      SECTION("Gable")
+      {
+        const auto roof = createRoof(bounds, RoofType::Gable, thickness, std::nullopt);
+        CHECK(heightAt(roof, 127, 48) == halfway);
+        CHECK(heightAt(roof, 127, -48) == halfway);
+        CHECK(heightAt(roof, -127, 48) == halfway);
+        CHECK(heightAt(roof, -127, -48) == halfway);
+      }
+
+      SECTION("Gable with a direction")
+      {
+        const auto direction = GENERATE(vm::vec3d{1, 0, 0}, vm::vec3d{-1, 0, 0});
+        const auto roof = createRoof(bounds, RoofType::Gable, thickness, direction);
+        CHECK(heightAt(roof, 64, 95) == halfway);
+        CHECK(heightAt(roof, 64, -95) == halfway);
+        CHECK(heightAt(roof, -64, 95) == halfway);
+        CHECK(heightAt(roof, -64, -95) == halfway);
+      }
+
+      SECTION("Hip")
+      {
+        // the direction doesn't matter
+        const auto direction = GENERATE(vm::vec3d{1, 0, 0}, vm::vec3d{0, 1, 0});
+        const auto roof = createRoof(bounds, RoofType::Hip, thickness, direction);
+        CHECK(heightAt(roof, 1, 48) == halfway);
+        CHECK(heightAt(roof, 1, -48) == halfway);
+        CHECK(heightAt(roof, 80, 1) == halfway);
+        CHECK(heightAt(roof, -80, 1) == halfway);
+      }
+
+      SECTION("Bent slopes")
+      {
+        // where the slopes bend, by the fraction of the way up and of the height
+        using T = std::tuple<RoofType, double, double>;
+        const auto [type, way, height] = GENERATE(
+          values<T>({
+            {RoofType::Gambrel, 0.5, 0.75},
+            {RoofType::Mansard, 0.25, 0.75},
+            {RoofType::Barrel, 1.0 - std::sqrt(0.5), std::sqrt(0.5)},
+            {RoofType::Dome, 1.0 - std::sqrt(0.5), std::sqrt(0.5)},
+          }));
+        CAPTURE(type);
+
+        // the roof rises across the shorter side, which is 192 units long; the points are
+        // just off the bend, because a ray along an edge between two parts can miss both
+        const auto roof = createRoof(bounds, type, thickness, std::nullopt);
+        const auto bend = vm::approx{eave + (112.0 - eave) * height, 0.01};
+        CHECK(heightAt(roof, 1, 96.0 * (1.0 - way) + 0.001) == bend);
+        CHECK(heightAt(roof, 1, -96.0 * (1.0 - way) - 0.001) == bend);
+      }
+
+      SECTION("Shed")
+      {
+        const auto direction = GENERATE(
+          vm::vec3d{1, 0, 0},
+          vm::vec3d{-1, 0, 0},
+          vm::vec3d{0, 1, 0},
+          vm::vec3d{0, -1, 0});
+        CAPTURE(direction);
+
+        const auto roof = createRoof(bounds, RoofType::Shed, thickness, direction);
+        const auto high = direction * bounds.size() / 4.0;
+        const auto rise = 112.0 - eave;
+        CHECK(heightAt(roof, high.x(), high.y()) == vm::approx{eave + rise * 0.75});
+        CHECK(heightAt(roof, -high.x(), -high.y()) == vm::approx{eave + rise * 0.25});
+      }
+    }
+
+    SECTION("Hollow roofs")
+    {
+      const auto type = GENERATE(from_range(RoofTypes));
+      CAPTURE(type);
+
+      SECTION("consist of slopes and walls")
+      {
+        // every slope is cut where it bends
+        const auto slopes =
+          type == RoofType::Gable || type == RoofType::Gambrel || type == RoofType::Barrel
+            ? 2u
+          : type == RoofType::Shed ? 1u
+                                   : 4u;
+        const auto bends = type == RoofType::Gambrel || type == RoofType::Mansard ? 2u
+                           : type == RoofType::Barrel || type == RoofType::Dome   ? 8u
+                                                                                  : 1u;
+        const auto walls = type == RoofType::Shed ? 3u : 4u - slopes;
+
+        const auto roof = createRoof(bounds, type, 16.0, std::nullopt);
+        CHECK(roof.size() == slopes * bends + walls);
+        CHECK(getMergedBounds(roof) == bounds);
+
+        // the space below the roof is empty
+        CHECK(std::ranges::none_of(roof, [&](const auto& brush) {
+          return brush.containsPoint({center.x(), center.y(), bounds.min.z() + 32});
+        }));
+
+        if (type != RoofType::Shed && type != RoofType::Barrel && type != RoofType::Dome)
+        {
+          CHECK(std::ranges::all_of(roof, [](const auto& brush) {
+            return std::ranges::all_of(brush.vertexPositions(), [](const auto& position) {
+              return position == vm::round(position);
+            });
+          }));
+        }
+      }
+
+      SECTION("are closed at the sides, and their parts do not overlap")
+      {
+        const auto direction = GENERATE(
+          std::optional<vm::vec3d>{},
+          std::optional{vm::vec3d{-1, 0, 0}},
+          std::optional{vm::vec3d{0, 1, 0}});
+        CAPTURE(direction);
+
+        const auto roof = createRoof(bounds, type, 16.0, direction);
+        const auto solidRoof = createRoof(bounds, type, std::nullopt, direction).front();
+
+        // points just inside each side of the bounds and in between, off the grid
+        const auto samples = [](const double min, const double max) {
+          auto result = std::vector<double>{max - 0.5};
+          for (auto value = min + 0.5; value < max - 0.5; value += 7.0)
+          {
+            result.push_back(value);
+          }
+          return result;
+        };
+
+        auto overlaps = 0;
+        auto gaps = 0;
+        for (const auto x : samples(bounds.min.x(), bounds.max.x()))
+        {
+          for (const auto y : samples(bounds.min.y(), bounds.max.y()))
+          {
+            for (const auto z : samples(bounds.min.z(), bounds.max.z()))
+            {
+              const auto point = vm::vec3d{x, y, z};
+              // parts share faces, so a point on a face isn't inside both
+              const auto partsAround =
+                std::ranges::count_if(roof, [&](const auto& brush) {
+                  return std::ranges::all_of(brush.faces(), [&](const auto& face) {
+                    return face.boundary().point_status(point) == vm::plane_status::below;
+                  });
+                });
+              const auto covered = std::ranges::any_of(
+                roof, [&](const auto& brush) { return brush.containsPoint(point); });
+              // below a steep eave, the open space under the roof reaches the side
+              const auto onSide = (x < bounds.min.x() + 1 || x > bounds.max.x() - 1
+                                   || y < bounds.min.y() + 1 || y > bounds.max.y() - 1)
+                                  && z > bounds.min.z() + 16.0;
+              overlaps += partsAround > 1 ? 1 : 0;
+              gaps += onSide && !covered && solidRoof.containsPoint(point) ? 1 : 0;
+            }
+          }
+        }
+        CHECK(overlaps == 0);
+        CHECK(gaps == 0);
+      }
+
+      SECTION("are solid if there is no space for a hollow")
+      {
+        CHECK(createRoof(bounds, type, 96.0, std::nullopt).size() == 1);
+        CHECK(
+          createRoof(vm::bbox3d{{0, 0, 0}, {256, 256, 16}}, type, 16.0, std::nullopt)
+            .size()
+          == 1);
+      }
+    }
+
+    SECTION("The material runs down every slope and starts at its bottom")
+    {
+      const auto type = GENERATE(from_range(RoofTypes));
+      const auto height = GENERATE(64.0, 256.0);
+      const auto direction = GENERATE(vm::vec3d{1, 0, 0}, vm::vec3d{0, -1, 0});
+      const auto thickness = GENERATE(std::optional<double>{}, std::optional{16.0});
+      CAPTURE(mapFormat, type, height, direction, thickness);
+
+      const auto roof = createRoof(
+        vm::bbox3d{{-128, -96, 0}, {128, 96, height}}, type, thickness, direction);
+      for (const auto& brush : roof)
+      {
+        for (const auto& face : brush.faces())
+        {
+          // includes the undersides of hollow roofs
+          const auto& normal = face.normal();
+          if (normal.z() != 0.0 && std::abs(normal.z()) < 1.0)
+          {
+            // moving down the slope moves down the material, but not sideways
+            const auto down = normal * normal.z() - vm::vec3d{0, 0, 1};
+            CHECK(vm::dot(face.vAxis(), down) > 0.0);
+            CHECK(vm::dot(face.uAxis(), down) == vm::approx{0.0});
+
+            // a row of roof tiles starts at the bottom of the slope
+            const auto bottom = std::ranges::min(
+              face.vertexPositions(), {}, [](const auto& p) { return p.z(); });
+            CHECK(face.uvCoords(bottom).y() == vm::approx{0.0f, 0.001f});
+          }
+        }
+      }
+    }
+
+    SECTION("Degenerate bounds do not error")
+    {
+      const auto type = GENERATE(from_range(RoofTypes));
+      const auto thickness = GENERATE(std::optional<double>{}, std::optional{16.0});
+      // a tiny floor has no slopes that are large enough to keep
+      const auto size = GENERATE(
+        vm::vec3d{0, 64, 64},
+        vm::vec3d{64, 0, 64},
+        vm::vec3d{64, 64, 0},
+        vm::vec3d{0.001, 0.001, 64});
+      CHECK(
+        createRoof(vm::bbox3d{vm::vec3d{0, 0, 0}, size}, type, thickness, std::nullopt)
+          .empty());
     }
   }
 

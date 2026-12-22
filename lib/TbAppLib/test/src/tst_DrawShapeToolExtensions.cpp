@@ -491,6 +491,48 @@ TEST_CASE("DrawShapeToolArchExtension")
   }
 }
 
+TEST_CASE("DrawShapeToolRoofExtension")
+{
+  auto fixture = MapDocumentFixture{};
+  auto& document = fixture.create();
+  auto extension = DrawShapeToolRoofExtension{document};
+  auto parameters = DrawShapeToolParameters{};
+
+  const auto bounds = vm::bbox3d{{-128, -96, 0}, {128, 96, 112}};
+  const auto createBrushes = [&]() {
+    return extension.createBrushes(bounds, parameters) | kdl::value();
+  };
+
+  SECTION("createBrushes creates a hollow gable roof by default")
+  {
+    CHECK(createBrushes().size() == 4u);
+  }
+
+  SECTION("createBrushes wires the parameters to the brush builder")
+  {
+    parameters.setHollowRoof(false);
+    CHECK(createBrushes().size() == 1u);
+
+    const auto hasVertex = [&](const vm::vec3d& position) {
+      return createBrushes().front().hasVertex(position);
+    };
+
+    CHECK(hasVertex({128, 0, 112}));
+
+    parameters.setRoofDirection(DrawShapeToolParameters::StairDirection::PosX);
+    CHECK(hasVertex({0, 96, 112}));
+
+    parameters.setRoofType(mdl::RoofType::Shed);
+    CHECK(hasVertex({128, 96, 112}));
+
+    parameters.setRoofDirection(DrawShapeToolParameters::StairDirection::NegX);
+    CHECK(hasVertex({-128, 96, 112}));
+
+    parameters.setRoofType(mdl::RoofType::Hip);
+    CHECK(hasVertex({32, 0, 112}));
+  }
+}
+
 TEST_CASE("DrawShapeToolRockExtension")
 {
   auto fixture = MapDocumentFixture{};
@@ -609,6 +651,9 @@ TEST_CASE("DrawShapeToolParameters")
     REQUIRE(parameters.accuracy() == 1);
     REQUIRE(parameters.stepHeight() == 16.0);
     REQUIRE(parameters.stairDirection() == DrawShapeToolParameters::StairDirection::PosX);
+    REQUIRE(parameters.roofType() == mdl::RoofType::Gable);
+    REQUIRE(parameters.roofDirection() == std::nullopt);
+    REQUIRE(parameters.hollowRoof() == true);
     REQUIRE(parameters.rockType() == mdl::RockType::Boulder);
     REQUIRE(parameters.rockDetail() == 0.5);
     REQUIRE(parameters.rockSeed() == 0);
@@ -775,6 +820,42 @@ TEST_CASE("DrawShapeToolParameters")
     CHECK(parametersDidChange.notifications.size() == 1u);
 
     parameters.setCircleShape(mdl::EdgeAlignedCircle{12});
+    CHECK(parametersDidChange.notifications.size() == 1u);
+  }
+
+  SECTION("RoofType modifications")
+  {
+    auto parametersDidChange = Observer<>{parameters.parametersDidChangeNotifier};
+
+    parameters.setRoofType(mdl::RoofType::Gable);
+    CHECK(parametersDidChange.notifications.empty());
+
+    parameters.setRoofType(mdl::RoofType::Hip);
+    CHECK(parameters.roofType() == mdl::RoofType::Hip);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+  }
+
+  SECTION("RoofDirection modifications")
+  {
+    auto parametersDidChange = Observer<>{parameters.parametersDidChangeNotifier};
+
+    parameters.setRoofDirection(std::nullopt);
+    CHECK(parametersDidChange.notifications.empty());
+
+    parameters.setRoofDirection(DrawShapeToolParameters::StairDirection::NegY);
+    CHECK(parameters.roofDirection() == DrawShapeToolParameters::StairDirection::NegY);
+    CHECK(parametersDidChange.notifications.size() == 1u);
+  }
+
+  SECTION("HollowRoof modifications")
+  {
+    auto parametersDidChange = Observer<>{parameters.parametersDidChangeNotifier};
+
+    parameters.setHollowRoof(true);
+    CHECK(parametersDidChange.notifications.empty());
+
+    parameters.setHollowRoof(false);
+    CHECK(parameters.hollowRoof() == false);
     CHECK(parametersDidChange.notifications.size() == 1u);
   }
 

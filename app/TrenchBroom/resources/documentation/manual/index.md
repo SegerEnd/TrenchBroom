@@ -476,6 +476,7 @@ Shape                  Description
 Cuboid                 Creates a cuboid shape
 Stairs                 Creates stairs
 Arch                   Creates a semicircular arch
+Roof                   Creates a gable, hip or shed roof; potentially hollow
 Cylinder               Creates a cylinder with a variable number of sides; potentially hollow
 Cone                   Creates a cone with a variable number of sides
 Spheroid (UV)          Creates a spheroid shape made up of triangles and quads with two poles
@@ -504,6 +505,22 @@ This hollow cylinder is scalable because its vertices are all aligned on the gri
 If you create an asymmetric scalable shape, it will not be scaled to fit the bounding box drawn with the mouse like the other shapes. Rather, only the middle portion of it will be elongated so that the vertices remain on the grid. This even applies to cones and UV spheres so that the different shapes still fit together.
 
 The arch is created as the top half of a hollow cylinder. The axis is the direction the arch runs through, like a tunnel. Sides, thickness and circle mode work just like the cylinder, so an arch and a cylinder built with the same values will line up. When using scalable circle mode, drawing the bounds taller than a semicircle will extend the sides straight down, acting as "supports" for the arch. Checking _Spandrel_ fills the gaps between the arch and its bounding box with extra brushes. 
+
+The roof shape creates a roof that fills the bounding box drawn with the mouse, so the height of the box determines how steep the roof is. The following types are available:
+
+Type     Description
+----     -----------
+Gable    Two slopes that meet at a ridge, with a triangular wall at each end
+Hip      Slopes on all four sides; this is a pyramid if the roof is square
+Shed     A single slope
+Gambrel  A gable roof whose slopes are steep at the bottom and flat at the top, like a barn
+Mansard  A hip roof whose slopes are almost upright at the bottom and flat at the top
+Barrel   A gable roof that is curved like a quarter circle on each side
+Dome     A hip roof that is curved like a quarter circle on each side
+
+By default, the ridge runs along the longer side of the roof. For gable, shed, gambrel and barrel roofs, you can choose the _Direction_ in which the roof rises instead. If _Hollow_ is checked, the roof has the given _Thickness_, which is measured vertically, and its open sides are closed by walls. A roof that is too small to be hollow is solid. Draw the roof as large as the outside of the walls below it to avoid gaps. To keep the vertices on the integer grid, make the sides of the roof multiples of 8 and its height minus the thickness a multiple of 4. The walls of a hollow shed roof and the curves of barrel and dome roofs can still be off the grid. The roof material runs down every slope, and a row of it starts at the bottom of each slope, so that roof tiles line up with the eaves.
+
+If you want to change a roof, select it, change the options and click _Apply_. This replaces the selected objects, so make sure that nothing else is selected.
 
 The rock shape creates a randomized rock formation that fills the bounding box drawn with the mouse. Depending on its type, a rock formation consists of a single brush or of several overlapping brushes. The following types are available:
 

@@ -32,6 +32,7 @@
 #include <QToolButton>
 
 #include "mdl/RockFormation.h"
+#include "mdl/RoofType.h"
 #include "ui/BitmapButton.h"
 #include "ui/DrawShapeToolExtension.h"
 #include "ui/DrawShapeToolExtensionKind.h"
@@ -43,6 +44,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <ranges>
 
 namespace tb::ui
@@ -89,6 +91,29 @@ constexpr RockType indexToRockType(const size_t index)
   return mdl::RockTypes[std::min(index, mdl::RockTypes.size() - 1u)];
 }
 
+QString roofTypeName(const mdl::RoofType type)
+{
+  switch (type)
+  {
+  case mdl::RoofType::Gable:
+    return QObject::tr("Gable");
+  case mdl::RoofType::Hip:
+    return QObject::tr("Hip");
+  case mdl::RoofType::Shed:
+    return QObject::tr("Shed");
+  case mdl::RoofType::Gambrel:
+    return QObject::tr("Gambrel");
+  case mdl::RoofType::Mansard:
+    return QObject::tr("Mansard");
+  case mdl::RoofType::Barrel:
+    return QObject::tr("Barrel");
+  case mdl::RoofType::Dome:
+    return QObject::tr("Dome");
+  }
+
+  return {};
+}
+
 size_t stairDirectionToIndex(const StairDirection direction)
 {
   switch (direction)
@@ -130,6 +155,8 @@ DrawShapeToolExtensionPage* createExtensionPage(
     return new DrawShapeToolStairsExtensionPage{document, parameters, parent};
   case DrawShapeToolExtensionKind::Arch:
     return new DrawShapeToolArchShapeExtensionPage{document, parameters, parent};
+  case DrawShapeToolExtensionKind::Roof:
+    return new DrawShapeToolRoofShapeExtensionPage{document, parameters, parent};
   case DrawShapeToolExtensionKind::Cylinder:
     return new DrawShapeToolCylinderShapeExtensionPage{document, parameters, parent};
   case DrawShapeToolExtensionKind::Cone:
@@ -447,6 +474,78 @@ DrawShapeToolArchShapeExtensionPage::DrawShapeToolArchShapeExtensionPage(
 
   m_notifierConnection += m_parameters.parametersDidChangeNotifier.connect([=, this]() {
     spandrelCheckBox->setChecked(m_parameters.createSpandrel());
+    thicknessBox->setValue(m_parameters.thickness());
+  });
+}
+
+DrawShapeToolRoofShapeExtensionPage::DrawShapeToolRoofShapeExtensionPage(
+  MapDocument& document, DrawShapeToolParameters& parameters, QWidget* parent)
+  : DrawShapeToolExtensionPage{parent}
+  , m_parameters{parameters}
+{
+  auto* typeBox = new QComboBox{};
+  for (const auto type : mdl::RoofTypes)
+  {
+    typeBox->addItem(roofTypeName(type), int(type));
+  }
+
+  auto* directionLabel = new QLabel{tr("Direction: ")};
+  auto* directionBox = new QComboBox{};
+  directionBox->addItems({tr("Automatic"), tr("+X"), tr("-X"), tr("+Y"), tr("-Y")});
+  directionBox->setToolTip(tr(
+    "The direction in which the roof rises. By default, the ridge runs along the "
+    "longer side."));
+  directionLabel->setToolTip(directionBox->toolTip());
+
+  auto* hollowCheckBox = new QCheckBox{tr("Hollow")};
+
+  auto* thicknessLabel = new QLabel{tr("Thickness: ")};
+  auto* thicknessBox = new QDoubleSpinBox{};
+  thicknessBox->setRange(1, 128);
+
+  connect(
+    typeBox,
+    QOverload<int>::of(&QComboBox::currentIndexChanged),
+    this,
+    [=, this](const int index) {
+      m_parameters.setRoofType(mdl::RoofType(typeBox->itemData(index).toInt()));
+    });
+  connect(
+    directionBox,
+    QOverload<int>::of(&QComboBox::currentIndexChanged),
+    this,
+    [&](const int index) {
+      m_parameters.setRoofDirection(
+        index > 0 ? std::optional{indexToStairDirection(size_t(index - 1))}
+                  : std::nullopt);
+    });
+  connect(hollowCheckBox, &QCheckBox::toggled, this, [&](const auto hollow) {
+    m_parameters.setHollowRoof(hollow);
+  });
+  connect(
+    thicknessBox,
+    QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+    this,
+    [&](const auto thickness) { m_parameters.setThickness(thickness); });
+
+  addWidget(typeBox);
+  addWidget(directionLabel);
+  addWidget(directionBox);
+  addWidget(hollowCheckBox);
+  addWidget(thicknessLabel);
+  addWidget(thicknessBox);
+  addApplyButton(document);
+
+  m_notifierConnection += m_parameters.parametersDidChangeNotifier.connect([=, this]() {
+    const auto type = m_parameters.roofType();
+    const auto direction = m_parameters.roofDirection();
+    typeBox->setCurrentIndex(typeBox->findData(int(type)));
+    directionBox->setCurrentIndex(
+      direction ? int(stairDirectionToIndex(*direction)) + 1 : 0);
+    directionLabel->setEnabled(!mdl::risesFromAllSides(type));
+    directionBox->setEnabled(!mdl::risesFromAllSides(type));
+    hollowCheckBox->setChecked(m_parameters.hollowRoof());
+    thicknessBox->setEnabled(m_parameters.hollowRoof());
     thicknessBox->setValue(m_parameters.thickness());
   });
 }

@@ -23,6 +23,7 @@
 #include "mdl/CircleShape.h"
 #include "mdl/Polyhedron3.h"
 #include "mdl/RockFormation.h"
+#include "mdl/RoofType.h"
 #include "mdl/SurfaceAttributes.h"
 #include "mdl/UvAttributes.h"
 
@@ -30,6 +31,7 @@
 #include "vm/util.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -165,6 +167,28 @@ public:
     double detail,
     uint32_t seed,
     const std::string& textureName) const;
+
+  /**
+   * Creates a roof that fills the bounds. With a thickness, the roof is hollow and its
+   * open sides are closed by walls, unless the bounds are too small for that.
+   *
+   * `direction` is the axis direction in which the roof rises. Gable, gambrel and barrel
+   * roofs also rise from the opposite side, and roofs that rise from all sides ignore the
+   * direction. By default, the ridge runs along the longer side of the bounds.
+   *
+   * The thickness is measured vertically instead of at a right angle to the slope. Then
+   * all vertices of gable, hip, gambrel and mansard roofs are on the integer grid if the
+   * bounds are, the side along which the roof rises is a multiple of 8 and the height
+   * minus the thickness is a multiple of 4. For a roof that rises from all sides, that
+   * side is the shorter one. The walls of a shed roof and the curves of barrel and dome
+   * roofs can be off the grid.
+   */
+  Result<std::vector<Brush>> createRoof(
+    const vm::bbox3d& bounds,
+    RoofType type,
+    std::optional<double> thickness,
+    const std::optional<vm::vec3d>& direction,
+    const std::string& materialName) const;
 
   Result<Brush> createBrush(
     const std::vector<vm::vec3d>& points, const std::string& materialName) const;

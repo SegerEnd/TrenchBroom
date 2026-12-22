@@ -120,6 +120,7 @@ target_sources(TbMdlLibTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Quake3ShaderParser.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_RecordingAssetSources.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_RockFormation.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_RoofSkeleton.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Selection.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Tagging.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/tst_Transaction.cpp

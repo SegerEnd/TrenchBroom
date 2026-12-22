@@ -28,12 +28,14 @@
 #include "ui/DrawShapeToolParameters.h"
 #include "ui/MapDocument.h"
 
+#include "kd/optional_utils.h"
 #include "kd/ranges/concat_view.h"
 #include "kd/ranges/to.h"
 #include "kd/result_fold.h"
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <ranges>
 
 namespace tb::ui
@@ -56,6 +58,12 @@ bool isPositiveStairDirection(const StairDirection direction)
   return direction == StairDirection::PosX || direction == StairDirection::PosY;
 }
 
+vm::vec3d stairDirectionToVector(const StairDirection direction)
+{
+  const auto axis = vm::vec3d::axis(stairDirectionToAxis(direction));
+  return isPositiveStairDirection(direction) ? axis : -axis;
+}
+
 std::unique_ptr<DrawShapeToolExtension> createExtension(
   const DrawShapeToolExtensionKind kind, MapDocument& document)
 {
@@ -67,6 +75,8 @@ std::unique_ptr<DrawShapeToolExtension> createExtension(
     return std::make_unique<DrawShapeToolStairsExtension>(document);
   case DrawShapeToolExtensionKind::Arch:
     return std::make_unique<DrawShapeToolArchExtension>(document);
+  case DrawShapeToolExtensionKind::Roof:
+    return std::make_unique<DrawShapeToolRoofExtension>(document);
   case DrawShapeToolExtensionKind::Cylinder:
     return std::make_unique<DrawShapeToolCylinderExtension>(document);
   case DrawShapeToolExtensionKind::Cone:
@@ -368,6 +378,42 @@ Result<std::vector<mdl::Brush>> DrawShapeToolArchExtension::createBrushes(
                                | kdl::ranges::to<std::vector>();
                       });
            });
+}
+
+DrawShapeToolRoofExtension::DrawShapeToolRoofExtension(MapDocument& document)
+  : DrawShapeToolExtension{document}
+{
+}
+
+const std::string& DrawShapeToolRoofExtension::name() const
+{
+  static const auto name = std::string{"Roof"};
+  return name;
+}
+
+const std::filesystem::path& DrawShapeToolRoofExtension::iconPath() const
+{
+  static const auto path = std::filesystem::path{"ShapeTool_Roof.svg"};
+  return path;
+}
+
+Result<std::vector<mdl::Brush>> DrawShapeToolRoofExtension::createBrushes(
+  const vm::bbox3d& bounds, const DrawShapeToolParameters& parameters) const
+{
+  auto& map = m_document.map();
+
+  const auto builder = mdl::BrushBuilder{
+    map.worldNode().mapFormat(),
+    map.worldBounds(),
+    map.gameInfo().gameConfig.faceAttribsConfig.defaultUvAttributes,
+    map.gameInfo().gameConfig.faceAttribsConfig.defaultSurfaceAttributes};
+
+  return builder.createRoof(
+    bounds,
+    parameters.roofType(),
+    parameters.hollowRoof() ? std::optional{parameters.thickness()} : std::nullopt,
+    parameters.roofDirection() | kdl::optional_transform(stairDirectionToVector),
+    map.currentMaterialName());
 }
 
 DrawShapeToolRockExtension::DrawShapeToolRockExtension(MapDocument& document)

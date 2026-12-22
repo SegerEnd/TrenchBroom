@@ -150,6 +150,50 @@ void DrawShapeToolParameters::setStairDirection(const StairDirection stairDirect
   }
 }
 
+mdl::RoofType DrawShapeToolParameters::roofType() const
+{
+  return m_roofType;
+}
+
+void DrawShapeToolParameters::setRoofType(const mdl::RoofType roofType)
+{
+  if (roofType != m_roofType)
+  {
+    m_roofType = roofType;
+    parametersDidChangeNotifier();
+  }
+}
+
+std::optional<DrawShapeToolParameters::StairDirection> DrawShapeToolParameters::
+  roofDirection() const
+{
+  return m_roofDirection;
+}
+
+void DrawShapeToolParameters::setRoofDirection(
+  const std::optional<StairDirection> roofDirection)
+{
+  if (roofDirection != m_roofDirection)
+  {
+    m_roofDirection = roofDirection;
+    parametersDidChangeNotifier();
+  }
+}
+
+bool DrawShapeToolParameters::hollowRoof() const
+{
+  return m_hollowRoof;
+}
+
+void DrawShapeToolParameters::setHollowRoof(const bool hollowRoof)
+{
+  if (hollowRoof != m_hollowRoof)
+  {
+    m_hollowRoof = hollowRoof;
+    parametersDidChangeNotifier();
+  }
+}
+
 mdl::RockType DrawShapeToolParameters::rockType() const
 {
   return m_rockType;

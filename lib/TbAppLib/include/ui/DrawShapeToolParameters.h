@@ -22,11 +22,13 @@
 #include "base/Notifier.h"
 #include "mdl/CircleShape.h"
 #include "mdl/RockFormation.h"
+#include "mdl/RoofType.h"
 
 #include "vm/util.h"
 
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 namespace tb::ui
 {
@@ -68,6 +70,11 @@ private:
   double m_stepHeight = 16.0;
   StairDirection m_stairDirection = StairDirection::PosX;
 
+  // For roof shapes
+  mdl::RoofType m_roofType = mdl::RoofType::Gable;
+  std::optional<StairDirection> m_roofDirection;
+  bool m_hollowRoof = true;
+
   // For rock shapes
   mdl::RockType m_rockType = mdl::RockType::Boulder;
   double m_rockDetail = 0.5;
@@ -103,6 +110,16 @@ public:
 
   StairDirection stairDirection() const;
   void setStairDirection(StairDirection stairDirection);
+
+  mdl::RoofType roofType() const;
+  void setRoofType(mdl::RoofType roofType);
+
+  /** If this isn't set, the ridge runs along the longer side of the roof. */
+  std::optional<StairDirection> roofDirection() const;
+  void setRoofDirection(std::optional<StairDirection> roofDirection);
+
+  bool hollowRoof() const;
+  void setHollowRoof(bool hollowRoof);
 
   mdl::RockType rockType() const;
   void setRockType(mdl::RockType rockType);

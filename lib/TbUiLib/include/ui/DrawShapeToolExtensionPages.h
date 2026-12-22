@@ -138,6 +138,20 @@ private:
   Q_OBJECT
 };
 
+class DrawShapeToolRoofShapeExtensionPage : public DrawShapeToolExtensionPage
+{
+public:
+  explicit DrawShapeToolRoofShapeExtensionPage(
+    MapDocument& document,
+    DrawShapeToolParameters& parameters,
+    QWidget* parent = nullptr);
+
+private:
+  DrawShapeToolParameters& m_parameters;
+
+  Q_OBJECT
+};
+
 class DrawShapeToolRockShapeExtensionPage : public DrawShapeToolExtensionPage
 {
 public:
